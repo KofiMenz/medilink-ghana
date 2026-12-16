@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
-import React from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,6 +9,7 @@ import { BrandMark } from '@/components/brand-mark';
 import { Avatar, Button, Card, IconBadge, type IconName } from '@/components/ui';
 import { colors, shadow } from '@/constants/theme';
 import { articles } from '@/data/learn';
+import { fetchNotifications } from '@/lib/api';
 import { formatDate, greeting, greetingEnglish, monthShort, dayNum, today } from '@/lib/date';
 import { memberById, useApp } from '@/store/app-store';
 
@@ -32,6 +33,21 @@ const quickActions: {
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { data, self, markTaken } = useApp();
+  const [unread, setUnread] = useState(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      fetchNotifications(true)
+        .then((result) => {
+          if (active) setUnread(result.unread);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
 
   const upcoming = data.appointments
     .filter((appointment) => appointment.status === 'confirmed' || appointment.status === 'requested')
@@ -66,10 +82,10 @@ export default function HomeScreen() {
           <BrandMark light />
           <View style={styles.heroActions}>
             <Pressable
-              onPress={() => router.push('/appointments')}
+              onPress={() => router.push('/notifications')}
               style={({ pressed }) => [styles.heroIconButton, pressed && { opacity: 0.7 }]}>
               <Ionicons name="notifications-outline" size={19} color={colors.white} />
-              <View style={styles.notificationDot} />
+              {unread > 0 ? <View style={styles.notificationDot} /> : null}
             </Pressable>
             <Pressable onPress={() => router.push('/profile')} hitSlop={4}>
               <Avatar name={self.name} color={colors.gold} size={36} ring />

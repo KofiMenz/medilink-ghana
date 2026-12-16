@@ -677,3 +677,23 @@ export function rescheduleConsultationRemote(
 ): Promise<{ request: ConsultationRequest }> {
   return authed(`/consultations/${encodeURIComponent(id)}/reschedule`, 'POST', input);
 }
+
+/* ---------- Notifications ---------- */
+
+export type AppNotification = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string | null;
+  read: boolean;
+  createdAt: string;
+};
+
+export function fetchNotifications(unreadOnly = false): Promise<{ notifications: AppNotification[]; unread: number }> {
+  return authed(`/notifications${unreadOnly ? '?unread=1' : ''}`);
+}
+
+export function markNotificationsReadRemote(id?: string): Promise<{ unread: number }> {
+  return authed('/notifications/read', 'POST', id ? { id } : {});
+}

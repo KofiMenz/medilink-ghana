@@ -39,6 +39,9 @@ import {
   listConsultationRequestsForPatient,
   respondConsultationRequest,
   rescheduleConsultation,
+  listNotifications,
+  unreadNotificationCount,
+  markNotificationsRead,
   listVerifiedClinicians,
   listMedications,
   getPharmacyStock,
@@ -650,6 +653,22 @@ const server = createServer(async (req, res) => {
       const profile = upsertPatientProfile(user, body);
       audit(user.id, 'profile.updated');
       send(res, 200, { profile });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/notifications') {
+      const unreadOnly = url.searchParams.get('unread') === '1';
+      send(res, 200, {
+        notifications: listNotifications(user.id, { unreadOnly }),
+        unread: unreadNotificationCount(user.id),
+      });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/notifications/read') {
+      const body = await readJson(req).catch(() => ({}));
+      markNotificationsRead(user.id, body.id ? String(body.id) : null);
+      send(res, 200, { unread: unreadNotificationCount(user.id) });
       return;
     }
 

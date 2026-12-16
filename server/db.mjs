@@ -187,6 +187,19 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_payments_user ON payments (user_id, created_at);
 
+  CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    link TEXT,
+    read_at TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, created_at);
+
   CREATE TABLE IF NOT EXISTS consents (
     user_id TEXT NOT NULL,
     scope TEXT NOT NULL,
@@ -1206,6 +1219,14 @@ export function updateLabOrderStatus(user, id, status, extra = {}) {
     user.id,
     id,
   );
+  if (order.status !== status && status !== 'requested') {
+    let testLabel = 'Your lab order';
+    try {
+      const codes = JSON.parse(order.test_codes);
+      if (Array.isArray(codes) && codes.length) testLabel = codes.join(', ');
+    } catch { /* keep default */ }
+    notify(order.user_id, 'lab', `Lab order ${status.replace(/_/g, ' ')}`, `${testLabel} is now ${status.replace(/_/g, ' ')}.`, '/lab');
+  }
   return labOrderFromRow(db.prepare('SELECT * FROM lab_orders WHERE id = ?').get(id));
 }
 
@@ -1288,6 +1309,13 @@ export function createPrescription(prescriber, input) {
     prescription.notes,
     prescription.status,
     prescription.createdAt,
+  );
+  notify(
+    prescription.patientUserId,
+    'prescription',
+    'New prescription',
+    `${prescription.prescriberName} issued a prescription for ${prescription.patientName}.`,
+    '/prescriptions',
   );
   return prescriptionFromRow(db.prepare('SELECT * FROM prescriptions WHERE id = ?').get(prescription.id));
 }
@@ -1429,6 +1457,9 @@ export function updatePharmacyOrder(user, id, input) {
   if (status === 'cancelled' && order.pharmacy_id === user.id) {
     db.prepare('UPDATE pharmacy_orders SET pharmacy_id = NULL WHERE id = ?').run(id);
   }
+  if (order.status !== status && status !== 'pending') {
+    notify(order.user_id, 'pharmacy', `Pharmacy order ${status}`, `Your medicine order is now ${status}.`, '/prescriptions');
+  }
   return pharmacyOrderFromRow(
     db
       .prepare(
@@ -1477,8 +1508,19 @@ export function updatePaymentStatus(reference, status) {
   if (!['pending', 'success', 'failed', 'abandoned'].includes(status)) {
     throw new RequestError('Invalid payment status');
   }
+  const previous = getPaymentByReference(reference);
   db.prepare('UPDATE payments SET status = ?, updated_at = ? WHERE reference = ?').run(status, nowIso(), String(reference));
-  return getPaymentByReference(reference);
+  const payment = getPaymentByReference(reference);
+  if (payment && previous && previous.status === 'pending' && ['success', 'failed'].includes(status)) {
+    notify(
+      payment.userId,
+      'payment',
+      status === 'success' ? 'Payment received' : 'Payment failed',
+      `Your ${payment.currency} ${payment.amount} payment is ${status}.`,
+      '/payments',
+    );
+  }
+  return payment;
 }
 
 export function listPaymentsForUser(userId) {
@@ -2079,6 +2121,7 @@ export function createConsultationRequest(user, input) {
     throw error;
   }
   audit(user.id, 'consultation.requested', `${id} doctor=${doctor.id} ${date} ${time}`);
+  notify(doctor.id, 'consultation', 'New consultation request', `${member.name} requested ${date} ${time} (${mode}).`, '/provider');
   return { request: consultationFromRow(db.prepare('SELECT * FROM consultation_requests WHERE id = ?').get(id)), data: getData(user.circle_id) };
 }
 
@@ -2152,6 +2195,13 @@ export function respondConsultationRequest(doctor, id, input) {
     throw error;
   }
   audit(doctor.id, `consultation.${action}`, request.id);
+  notify(
+    request.patient_user_id,
+    'consultation',
+    action === 'confirm' ? 'Consultation confirmed' : 'Consultation declined',
+    `${doctor.name} ${action === 'confirm' ? 'confirmed' : 'declined'} your ${date} ${time} request for ${request.member_name}.`,
+    '/appointments',
+  );
   return consultationFromRow(db.prepare('SELECT * FROM consultation_requests WHERE id = ?').get(request.id));
 }
 
@@ -2306,5 +2356,47 @@ export function rescheduleConsultation(user, id, input) {
     throw error;
   }
   audit(user.id, 'consultation.rescheduled', `${request.id} -> ${date} ${time}`);
+  notify(request.doctor_id, 'consultation', 'Consultation rescheduled', `${request.member_name} moved the request to ${date} ${time}.`, '/provider');
   return consultationFromRow(db.prepare('SELECT * FROM consultation_requests WHERE id = ?').get(request.id));
+}
+
+/* ---------- Notifications ---------- */
+
+export function notify(userId, kind, title, body, link = null) {
+  if (!userId) return;
+  db.prepare(
+    'INSERT INTO notifications (id, user_id, kind, title, body, link, read_at, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)',
+  ).run(makeId('ntf'), userId, kind, String(title).slice(0, 140), String(body).slice(0, 400), link, nowIso());
+}
+
+function notificationFromRow(row) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    link: row.link,
+    read: row.read_at != null,
+    createdAt: row.created_at,
+  };
+}
+
+export function listNotifications(userId, { unreadOnly = false, limit = 100 } = {}) {
+  const where = unreadOnly ? 'WHERE user_id = ? AND read_at IS NULL' : 'WHERE user_id = ?';
+  return db
+    .prepare(`SELECT * FROM notifications ${where} ORDER BY created_at DESC LIMIT ?`)
+    .all(userId, Math.min(limit, 200))
+    .map(notificationFromRow);
+}
+
+export function unreadNotificationCount(userId) {
+  return db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL').get(userId).n;
+}
+
+export function markNotificationsRead(userId, id = null) {
+  if (id) {
+    db.prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?').run(nowIso(), String(id), userId);
+  } else {
+    db.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(nowIso(), userId);
+  }
 }
