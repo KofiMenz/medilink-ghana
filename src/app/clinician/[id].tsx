@@ -7,7 +7,15 @@ import { Screen } from '@/components/screen';
 import { ScreenHeader } from '@/components/screen-header';
 import { Avatar, Button, Card, Chip, InlineNote, Loading, Row, Tag } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
-import { ApiError, fetchClinician, type ClinicianDetail, type ScheduleSlot } from '@/lib/api';
+import {
+  ApiError,
+  fetchClinician,
+  fetchConsultationRequests,
+  rescheduleConsultationRemote,
+  type ClinicianDetail,
+  type ConsultationRequest,
+  type ScheduleSlot,
+} from '@/lib/api';
 import { useApp } from '@/store/app-store';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -38,6 +46,12 @@ export default function ClinicianScreen() {
   const [formError, setFormError] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [pending, setPending] = useState<ConsultationRequest[]>([]);
+  const [reschedId, setReschedId] = useState<string | null>(null);
+  const [reschedDate, setReschedDate] = useState('');
+  const [reschedTime, setReschedTime] = useState('');
+  const [reschedBusy, setReschedBusy] = useState(false);
+  const [reschedError, setReschedError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -51,6 +65,16 @@ export default function ClinicianScreen() {
       .finally(() => {
         if (active) setLoading(false);
       });
+    fetchConsultationRequests()
+      .then((result) => {
+        if (!active) return;
+        setPending(
+          result.requests.filter(
+            (request) => request.doctorId === String(params.id) && request.status === 'requested',
+          ),
+        );
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -101,6 +125,32 @@ export default function ClinicianScreen() {
     }
   };
 
+  const reschedule = async (request: ConsultationRequest) => {
+    if (reschedBusy || reschedId !== request.id) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(reschedDate)) {
+      setReschedError('Pick a date');
+      return;
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(reschedTime.trim())) {
+      setReschedError('Enter a time as HH:MM');
+      return;
+    }
+    setReschedBusy(true);
+    setReschedError('');
+    try {
+      const result = await rescheduleConsultationRemote(request.id, {
+        date: reschedDate,
+        time: reschedTime.trim(),
+      });
+      setPending((list) => list.map((item) => (item.id === result.request.id ? result.request : item)));
+      setReschedId(null);
+    } catch (err) {
+      setReschedError(err instanceof ApiError ? err.message : 'Could not reschedule — try again');
+    } finally {
+      setReschedBusy(false);
+    }
+  };
+
   return (
     <Screen contentStyle={{ gap: 16 }}>
       <ScreenHeader title={clinician?.name ?? 'Clinician'} subtitle={clinician?.specialization ?? clinician?.role} />
@@ -145,6 +195,69 @@ export default function ClinicianScreen() {
               ))
             )}
           </Card>
+
+          {pending.length > 0 ? (
+            <Card style={{ gap: 10 }}>
+              <Text style={styles.sectionLabel}>Your pending requests</Text>
+              {pending.map((request) => (
+                <View key={request.id} style={{ gap: 8 }}>
+                  <Row gap={8} style={{ alignItems: 'center' }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.pendingTitle}>
+                        {request.memberName} • {request.date} {request.time}
+                      </Text>
+                      <Text style={styles.meta}>
+                        {request.mode} • awaiting {clinician.name.split(' ')[0]}&rsquo;s response
+                      </Text>
+                    </View>
+                    <Button
+                      label={reschedId === request.id ? 'Close' : 'Reschedule'}
+                      icon={reschedId === request.id ? 'close' : 'calendar-outline'}
+                      variant="soft"
+                      size="sm"
+                      full={false}
+                      onPress={() => {
+                        setReschedId(reschedId === request.id ? null : request.id);
+                        setReschedDate(request.date);
+                        setReschedTime(request.time);
+                        setReschedError('');
+                      }}
+                    />
+                  </Row>
+                  {reschedId === request.id ? (
+                    <View style={{ gap: 8 }}>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
+                        {upcomingDates.map((d) => (
+                          <Chip
+                            key={d}
+                            label={`${dayLabel(d)} ${Number(d.slice(8, 10))}`}
+                            active={reschedDate === d}
+                            onPress={() => setReschedDate(d)}
+                          />
+                        ))}
+                      </ScrollView>
+                      <TextInput
+                        value={reschedTime}
+                        onChangeText={setReschedTime}
+                        placeholder="New time HH:MM"
+                        placeholderTextColor={colors.inkFaint}
+                        keyboardType="numbers-and-punctuation"
+                        style={styles.input}
+                      />
+                      {reschedError ? <Text style={styles.error}>{reschedError}</Text> : null}
+                      <Button
+                        label={reschedBusy ? 'Saving…' : 'Save new time'}
+                        icon="checkmark"
+                        size="sm"
+                        disabled={reschedBusy}
+                        onPress={() => void reschedule(request)}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              ))}
+            </Card>
+          ) : null}
 
           {sent ? (
             <Card style={{ gap: 10, backgroundColor: colors.primarySoft, borderColor: colors.primarySoft }}>
@@ -260,6 +373,7 @@ const styles = StyleSheet.create({
   dayName: { width: 38, fontSize: 12, fontWeight: '800', color: colors.ink },
   daySlots: { flex: 1, fontSize: 12, color: colors.inkSoft },
   empty: { fontSize: 12, color: colors.inkSoft },
+  pendingTitle: { fontSize: 12.5, fontWeight: '700', color: colors.ink },
   input: {
     borderWidth: 1,
     borderColor: colors.line,

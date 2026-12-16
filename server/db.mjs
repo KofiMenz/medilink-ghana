@@ -2277,3 +2277,34 @@ export function changeUserPin(userId, currentPin, newPin, keepToken) {
   db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, keepToken);
   audit(userId, 'auth.pin_changed');
 }
+
+export function rescheduleConsultation(user, id, input) {
+  const request = db.prepare('SELECT * FROM consultation_requests WHERE id = ? AND patient_user_id = ?').get(String(id), user.id);
+  if (!request) throw new RequestError('Request not found', 404);
+  if (request.status !== 'requested') throw new RequestError('Only pending requests can be rescheduled', 409);
+
+  const date = text(input.date, 'Date', 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RequestError('Date must use YYYY-MM-DD');
+  if (date < nowIso().slice(0, 10)) throw new RequestError('Pick a date in the future');
+  const time = text(input.time, 'Time', 5);
+  if (!SCHEDULE_TIME.test(time)) throw new RequestError('Time must use HH:MM (24-hour)');
+
+  const doctor = db.prepare('SELECT * FROM users WHERE id = ?').get(request.doctor_id);
+  const slots = getProviderSchedule(doctor.id);
+  if (slots.length > 0 && !scheduleCovers(slots, date, time)) {
+    throw new RequestError('That time is outside the clinician\u2019s published availability', 409);
+  }
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE consultation_requests SET date = ?, time = ? WHERE id = ?').run(date, time, request.id);
+    db.prepare('UPDATE appointments SET date = ?, time = ? WHERE id = ?').run(date, time, request.appointment_id);
+    addActivity(request.circle_id, `Rescheduled the consultation with ${doctor.name} to ${date} ${time}`, request.member_id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  audit(user.id, 'consultation.rescheduled', `${request.id} -> ${date} ${time}`);
+  return consultationFromRow(db.prepare('SELECT * FROM consultation_requests WHERE id = ?').get(request.id));
+}

@@ -670,3 +670,10 @@ export function saveProfile(input: {
 export function changePinRemote(currentPin: string, newPin: string): Promise<void> {
   return authed('/auth/change-pin', 'POST', { currentPin, newPin }).then(() => undefined);
 }
+
+export function rescheduleConsultationRemote(
+  id: string,
+  input: { date: string; time: string },
+): Promise<{ request: ConsultationRequest }> {
+  return authed(`/consultations/${encodeURIComponent(id)}/reschedule`, 'POST', input);
+}

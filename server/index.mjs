@@ -38,6 +38,7 @@ import {
   listConsultationRequests,
   listConsultationRequestsForPatient,
   respondConsultationRequest,
+  rescheduleConsultation,
   listVerifiedClinicians,
   listMedications,
   getPharmacyStock,
@@ -535,6 +536,14 @@ const server = createServer(async (req, res) => {
       } else {
         send(res, 200, { requests: listConsultationRequestsForPatient(user.id) });
       }
+      return;
+    }
+
+    const consultReschedMatch = path.match(/^\/api\/consultations\/([^/]+)\/reschedule$/);
+    if (method === 'POST' && consultReschedMatch) {
+      const body = await readJson(req);
+      const request = rescheduleConsultation(user, decodeURIComponent(consultReschedMatch[1]), body);
+      send(res, 200, { request });
       return;
     }
 
