@@ -264,3 +264,118 @@ export function saveProviderProfile(input: {
 }): Promise<{ profile: ProviderProfile }> {
   return authed<{ profile: ProviderProfile }>('/provider/me', 'PUT', input);
 }
+
+/* ---------- Laboratory ---------- */
+
+export type LabTest = {
+  code: string;
+  name: string;
+  category: string;
+  sample: string;
+  price: number;
+  turnaround: string;
+};
+
+export type LabOrder = {
+  id: string;
+  patientName: string;
+  testCodes: string[];
+  total: number;
+  labId: string | null;
+  status: string;
+  scheduledDate: string | null;
+  notes: string | null;
+  resultRef: string | null;
+  createdAt: string;
+};
+
+export function fetchLabTests(): Promise<{ tests: LabTest[] }> {
+  return authed('/lab/tests');
+}
+
+export function fetchLabOrders(): Promise<{ orders: LabOrder[] }> {
+  return authed('/lab/orders');
+}
+
+export function createLabOrder(input: {
+  testCodes: string[];
+  scheduledDate?: string;
+  notes?: string;
+  patientName?: string;
+}): Promise<{ order: LabOrder }> {
+  return authed('/lab/orders', 'POST', input);
+}
+
+export function cancelLabOrderRemote(id: string): Promise<{ order: LabOrder }> {
+  return authed(`/lab/orders/${encodeURIComponent(id)}/cancel`, 'POST');
+}
+
+/* ---------- Prescriptions & pharmacy ---------- */
+
+export type PrescriptionItem = {
+  medicine: string;
+  dose: string | null;
+  frequency: string | null;
+  duration: string | null;
+};
+
+export type Prescription = {
+  id: string;
+  prescriberId: string;
+  prescriberName: string;
+  patientUserId: string | null;
+  patientName: string;
+  patientPhone: string | null;
+  items: PrescriptionItem[];
+  notes: string | null;
+  status: string;
+  createdAt: string;
+};
+
+export type PharmacyOrderItem = { name: string; qty: number };
+
+export type PharmacyOrder = {
+  id: string;
+  prescriptionId: string | null;
+  pharmacyId: string | null;
+  pharmacyName: string | null;
+  items: PharmacyOrderItem[];
+  total: number | null;
+  fulfilment: string;
+  status: string;
+  address: string | null;
+  createdAt: string;
+};
+
+export function fetchPrescriptions(): Promise<{ prescriptions: Prescription[] }> {
+  return authed('/prescriptions');
+}
+
+export function createPrescription(input: {
+  patientPhone: string;
+  patientName?: string;
+  items: PrescriptionItem[];
+  notes?: string;
+}): Promise<{ prescription: Prescription }> {
+  return authed('/prescriptions', 'POST', input);
+}
+
+export function fetchPharmacyOrders(): Promise<{ orders: PharmacyOrder[] }> {
+  return authed('/pharmacy/orders');
+}
+
+export function createPharmacyOrder(input: {
+  prescriptionId?: string;
+  items: PharmacyOrderItem[];
+  fulfilment?: 'pickup' | 'delivery';
+  address?: string;
+}): Promise<{ order: PharmacyOrder }> {
+  return authed('/pharmacy/orders', 'POST', input);
+}
+
+export function updatePharmacyOrderRemote(
+  id: string,
+  input: { status: string; claim?: boolean },
+): Promise<{ order: PharmacyOrder }> {
+  return authed(`/pharmacy/orders/${encodeURIComponent(id)}`, 'PATCH', input);
+}

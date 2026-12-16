@@ -115,6 +115,62 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS lab_tests (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    sample TEXT NOT NULL,
+    price REAL NOT NULL,
+    turnaround TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+
+  CREATE TABLE IF NOT EXISTS lab_orders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    patient_name TEXT NOT NULL,
+    test_codes TEXT NOT NULL,
+    total REAL NOT NULL,
+    lab_id TEXT,
+    status TEXT NOT NULL DEFAULT 'requested',
+    scheduled_date TEXT,
+    notes TEXT,
+    result_ref TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS prescriptions (
+    id TEXT PRIMARY KEY,
+    prescriber_id TEXT NOT NULL REFERENCES users(id),
+    prescriber_name TEXT NOT NULL,
+    patient_user_id TEXT REFERENCES users(id),
+    patient_name TEXT NOT NULL,
+    patient_phone TEXT,
+    items TEXT NOT NULL,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS pharmacy_orders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    prescription_id TEXT REFERENCES prescriptions(id),
+    pharmacy_id TEXT REFERENCES users(id),
+    items TEXT NOT NULL,
+    total REAL,
+    fulfilment TEXT NOT NULL DEFAULT 'pickup',
+    status TEXT NOT NULL DEFAULT 'pending',
+    address TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_lab_orders_user ON lab_orders (user_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_rx_patient ON prescriptions (patient_user_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_rx_prescriber ON prescriptions (prescriber_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_pharm_orders_user ON pharmacy_orders (user_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_pharm_orders_pharmacy ON pharmacy_orders (pharmacy_id, status);
+
   CREATE INDEX IF NOT EXISTS idx_appointments_circle ON appointments (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_reminders_circle ON reminders (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_activity_circle ON activity (circle_id, at);
@@ -498,6 +554,33 @@ if (adminPhone && /^\d{4,8}$/.test(adminPin)) {
   }
 }
 
+const labTestCount = db.prepare('SELECT COUNT(*) AS count FROM lab_tests').get();
+if (labTestCount.count === 0) {
+  const insertTest = db.prepare(
+    'INSERT INTO lab_tests (code, name, category, sample, price, turnaround) VALUES (?, ?, ?, ?, ?, ?)',
+  );
+  const catalogue = [
+    ['FBC', 'Full blood count (FBC)', 'Haematology', 'Whole blood (EDTA)', 90, 'Same day'],
+    ['ESR', 'Erythrocyte sedimentation rate', 'Haematology', 'Whole blood', 40, 'Same day'],
+    ['BLOOD-GROUP', 'Blood grouping & Rh factor', 'Haematology', 'Whole blood', 50, 'Same day'],
+    ['GLUCOSE-FBS', 'Fasting blood glucose', 'Chemistry', 'Plasma', 45, 'Same day'],
+    ['GLUCOSE-HB1AC', 'HbA1c (diabetes monitoring)', 'Chemistry', 'Whole blood (EDTA)', 120, '24 hours'],
+    ['LIPID', 'Lipid profile (cholesterol)', 'Chemistry', 'Plasma', 110, '24 hours'],
+    ['LFT', 'Liver function tests (LFT)', 'Chemistry', 'Serum', 130, '24 hours'],
+    ['RFT', 'Renal function tests (RFT)', 'Chemistry', 'Serum', 130, '24 hours'],
+    ['MALARIA-RDT', 'Malaria rapid diagnostic test', 'Microbiology', 'Whole blood', 35, '30 minutes'],
+    ['MALARIA-PCR', 'Malaria PCR', 'Microbiology', 'Whole blood', 180, '48 hours'],
+    ['TYPHOID', 'Typhoid (Widal) test', 'Microbiology', 'Serum', 40, 'Same day'],
+    ['HBSAG', 'Hepatitis B surface antigen', 'Microbiology', 'Serum', 70, '24 hours'],
+    ['HIV', 'HIV screening test', 'Microbiology', 'Serum/whole blood', 30, 'Same day'],
+    ['HCG', 'Pregnancy test (hCG)', 'Hormones', 'Urine/serum', 45, 'Same day'],
+    ['URINALYSIS', 'Urinalysis & microscopy', 'Chemistry', 'Urine', 40, 'Same day'],
+    ['STOOL-MC', 'Stool microscopy & culture', 'Microbiology', 'Stool', 80, '48 hours'],
+    ['COVID-PCR', 'COVID-19 PCR', 'Microbiology', 'Nasopharyngeal swab', 250, '24 hours'],
+  ];
+  for (const row of catalogue) insertTest.run(...row);
+}
+
 function sessionFor(user) {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso());
   const token = randomBytes(32).toString('hex');
@@ -843,4 +926,349 @@ export function resetDemo(circleId) {
   db.prepare('DELETE FROM members WHERE circle_id = ?').run(circleId);
   seedFamily(circleId);
   return getData(circleId);
+}
+
+/* ---------- Laboratory ---------- */
+
+export function listLabTests() {
+  return db
+    .prepare('SELECT * FROM lab_tests WHERE active = 1 ORDER BY category, name')
+    .all()
+    .map((row) => ({
+      code: row.code,
+      name: row.name,
+      category: row.category,
+      sample: row.sample,
+      price: row.price,
+      turnaround: row.turnaround,
+    }));
+}
+
+function labOrderFromRow(row) {
+  return {
+    id: row.id,
+    patientName: row.patient_name,
+    testCodes: JSON.parse(row.test_codes),
+    total: row.total,
+    labId: row.lab_id,
+    status: row.status,
+    scheduledDate: row.scheduled_date,
+    notes: row.notes,
+    resultRef: row.result_ref,
+    createdAt: row.created_at,
+  };
+}
+
+export function createLabOrder(user, input) {
+  const codes = Array.isArray(input.testCodes) ? [...new Set(input.testCodes.map(String))] : [];
+  if (codes.length === 0 || codes.length > 10) throw new RequestError('Select between 1 and 10 tests');
+  const tests = codes.map((code) => {
+    const test = db.prepare('SELECT * FROM lab_tests WHERE code = ? AND active = 1').get(code);
+    if (!test) throw new RequestError(`Unknown or unavailable lab test: ${code}`);
+    return test;
+  });
+  const scheduledDate =
+    typeof input.scheduledDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.scheduledDate)
+      ? input.scheduledDate
+      : null;
+  const total = tests.reduce((sum, test) => sum + test.price, 0);
+  const order = {
+    id: makeId('lab'),
+    patientName: String(input.patientName ?? user.name).trim().slice(0, 120) || user.name,
+    testCodes: codes,
+    total,
+    status: 'requested',
+    scheduledDate,
+    notes: typeof input.notes === 'string' ? input.notes.trim().slice(0, 500) || null : null,
+    createdAt: nowIso(),
+  };
+  db.prepare(
+    `INSERT INTO lab_orders (id, user_id, patient_name, test_codes, total, status, scheduled_date, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    order.id,
+    user.id,
+    order.patientName,
+    JSON.stringify(codes),
+    total,
+    order.status,
+    order.scheduledDate,
+    order.notes,
+    order.createdAt,
+  );
+  return labOrderFromRow(
+    db.prepare('SELECT * FROM lab_orders WHERE id = ?').get(order.id),
+  );
+}
+
+export function listLabOrders(userId) {
+  return db
+    .prepare('SELECT * FROM lab_orders WHERE user_id = ? ORDER BY created_at DESC')
+    .all(userId)
+    .map(labOrderFromRow);
+}
+
+export function listLabOrdersForStaff() {
+  return db
+    .prepare('SELECT * FROM lab_orders ORDER BY created_at DESC LIMIT 500')
+    .all()
+    .map(labOrderFromRow);
+}
+
+export function updateLabOrderStatus(user, id, status, extra = {}) {
+  if (!['laboratory', 'hospital', 'admin'].includes(user.role ?? 'patient') || user.status !== 'active') {
+    throw new RequestError('Laboratory staff access required', 403);
+  }
+  if (!['requested', 'scheduled', 'sample_collected', 'resulted', 'cancelled'].includes(status)) {
+    throw new RequestError('Invalid lab order status');
+  }
+  const order = db.prepare('SELECT * FROM lab_orders WHERE id = ?').get(id);
+  if (!order) throw new RequestError('Lab order not found', 404);
+  const resultRef =
+    typeof extra.resultRef === 'string' && extra.resultRef.trim()
+      ? extra.resultRef.trim().slice(0, 120)
+      : order.result_ref;
+  const scheduledDate =
+    typeof extra.scheduledDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(extra.scheduledDate)
+      ? extra.scheduledDate
+      : order.scheduled_date;
+  db.prepare('UPDATE lab_orders SET status = ?, result_ref = ?, scheduled_date = ?, lab_id = ? WHERE id = ?').run(
+    status,
+    resultRef,
+    scheduledDate,
+    user.id,
+    id,
+  );
+  return labOrderFromRow(db.prepare('SELECT * FROM lab_orders WHERE id = ?').get(id));
+}
+
+export function cancelLabOrder(userId, id) {
+  const order = db.prepare('SELECT * FROM lab_orders WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!order) throw new RequestError('Lab order not found', 404);
+  if (order.status === 'resulted') throw new RequestError('Resulted orders cannot be cancelled');
+  db.prepare("UPDATE lab_orders SET status = 'cancelled' WHERE id = ?").run(id);
+  return labOrderFromRow(db.prepare('SELECT * FROM lab_orders WHERE id = ?').get(id));
+}
+
+/* ---------- Prescriptions ---------- */
+
+const RX_STATUSES = ['active', 'dispensed', 'cancelled'];
+
+function prescriptionFromRow(row) {
+  return {
+    id: row.id,
+    prescriberId: row.prescriber_id,
+    prescriberName: row.prescriber_name,
+    patientUserId: row.patient_user_id,
+    patientName: row.patient_name,
+    patientPhone: row.patient_phone,
+    items: JSON.parse(row.items),
+    notes: row.notes,
+    status: row.status,
+    createdAt: row.created_at,
+  };
+}
+
+function requireVerifiedProvider(user, roles) {
+  if (!roles.includes(user.role ?? 'patient') || user.status !== 'active') {
+    throw new RequestError('A verified healthcare provider account is required', 403);
+  }
+}
+
+export function createPrescription(prescriber, input) {
+  requireVerifiedProvider(prescriber, ['doctor', 'hospital']);
+  const patientPhone = normalizePhone(input.patientPhone);
+  if (patientPhone.length < 9) throw new RequestError('A valid patient phone number is required');
+  const patient = db.prepare('SELECT * FROM users WHERE phone = ?').get(patientPhone);
+  if (!patient) throw new RequestError('No MEDILINK account found for that phone number', 404);
+
+  const items = Array.isArray(input.items) ? input.items : [];
+  if (items.length === 0 || items.length > 20) throw new RequestError('Add between 1 and 20 medicines');
+  const cleanItems = items.map((item) => {
+    const medicine = String(item?.medicine ?? '').trim();
+    if (!medicine || medicine.length > 120) throw new RequestError('Each item needs a medicine name');
+    return {
+      medicine,
+      dose: String(item?.dose ?? '').trim().slice(0, 60) || null,
+      frequency: String(item?.frequency ?? '').trim().slice(0, 60) || null,
+      duration: String(item?.duration ?? '').trim().slice(0, 60) || null,
+    };
+  });
+
+  const prescription = {
+    id: makeId('rx'),
+    prescriberId: prescriber.id,
+    prescriberName: prescriber.name,
+    patientUserId: patient.id,
+    patientName: String(input.patientName ?? patient.name).trim().slice(0, 120) || patient.name,
+    patientPhone,
+    items: cleanItems,
+    notes: typeof input.notes === 'string' ? input.notes.trim().slice(0, 500) || null : null,
+    status: 'active',
+    createdAt: nowIso(),
+  };
+  db.prepare(
+    `INSERT INTO prescriptions (id, prescriber_id, prescriber_name, patient_user_id, patient_name, patient_phone, items, notes, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    prescription.id,
+    prescription.prescriberId,
+    prescription.prescriberName,
+    prescription.patientUserId,
+    prescription.patientName,
+    prescription.patientPhone,
+    JSON.stringify(cleanItems),
+    prescription.notes,
+    prescription.status,
+    prescription.createdAt,
+  );
+  return prescriptionFromRow(db.prepare('SELECT * FROM prescriptions WHERE id = ?').get(prescription.id));
+}
+
+export function listPrescriptionsForPatient(userId, phone) {
+  return db
+    .prepare(
+      `SELECT * FROM prescriptions WHERE patient_user_id = ? OR patient_phone = ? ORDER BY created_at DESC LIMIT 200`,
+    )
+    .all(userId, normalizePhone(phone))
+    .map(prescriptionFromRow);
+}
+
+export function listPrescriptionsByPrescriber(userId) {
+  return db
+    .prepare('SELECT * FROM prescriptions WHERE prescriber_id = ? ORDER BY created_at DESC LIMIT 200')
+    .all(userId)
+    .map(prescriptionFromRow);
+}
+
+export function cancelPrescription(prescriber, id) {
+  requireVerifiedProvider(prescriber, ['doctor', 'hospital', 'admin']);
+  const rx = db.prepare('SELECT * FROM prescriptions WHERE id = ?').get(id);
+  if (!rx) throw new RequestError('Prescription not found', 404);
+  if (rx.prescriber_id !== prescriber.id && prescriber.role !== 'admin') {
+    throw new RequestError('Only the prescriber can cancel this prescription', 403);
+  }
+  db.prepare("UPDATE prescriptions SET status = 'cancelled' WHERE id = ?").run(id);
+  return prescriptionFromRow(db.prepare('SELECT * FROM prescriptions WHERE id = ?').get(id));
+}
+
+/* ---------- Pharmacy orders ---------- */
+
+const PHARM_ORDER_STATUSES = ['pending', 'confirmed', 'preparing', 'ready', 'delivered', 'cancelled'];
+
+function pharmacyOrderFromRow(row) {
+  return {
+    id: row.id,
+    prescriptionId: row.prescription_id,
+    pharmacyId: row.pharmacy_id,
+    pharmacyName: row.pharmacy_name ?? null,
+    items: JSON.parse(row.items),
+    total: row.total,
+    fulfilment: row.fulfilment,
+    status: row.status,
+    address: row.address,
+    createdAt: row.created_at,
+  };
+}
+
+function requireVerifiedPharmacy(user) {
+  if (user.role !== 'pharmacy' || user.status !== 'active') {
+    throw new RequestError('A verified pharmacy account is required', 403);
+  }
+}
+
+export function createPharmacyOrder(user, input) {
+  const items = Array.isArray(input.items) ? input.items : [];
+  if (items.length === 0 || items.length > 30) throw new RequestError('Add between 1 and 30 items');
+  const cleanItems = items.map((item) => {
+    const name = String(item?.name ?? item?.medicine ?? '').trim();
+    if (!name || name.length > 160) throw new RequestError('Each item needs a name');
+    const qty = Number(item?.qty ?? 1);
+    return { name, qty: Number.isFinite(qty) && qty > 0 ? Math.min(Math.floor(qty), 99) : 1 };
+  });
+
+  let prescriptionId = null;
+  if (input.prescriptionId) {
+    const rx = db.prepare('SELECT * FROM prescriptions WHERE id = ?').get(String(input.prescriptionId));
+    if (!rx || (rx.patient_user_id !== user.id && rx.patient_phone !== normalizePhone(user.phone))) {
+      throw new RequestError('Prescription not found', 404);
+    }
+    if (rx.status !== 'active') throw new RequestError('This prescription is no longer active', 409);
+    prescriptionId = rx.id;
+  }
+
+  const fulfilment = input.fulfilment === 'delivery' ? 'delivery' : 'pickup';
+  const address = fulfilment === 'delivery' ? String(input.address ?? '').trim().slice(0, 300) || null : null;
+  if (fulfilment === 'delivery' && !address) throw new RequestError('Delivery address is required');
+
+  const order = {
+    id: makeId('ord'),
+    prescriptionId,
+    items: cleanItems,
+    fulfilment,
+    address,
+    status: 'pending',
+    createdAt: nowIso(),
+  };
+  db.prepare(
+    `INSERT INTO pharmacy_orders (id, user_id, prescription_id, items, fulfilment, status, address, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(order.id, user.id, order.prescriptionId, JSON.stringify(cleanItems), order.fulfilment, order.status, order.address, order.createdAt);
+  return pharmacyOrderFromRow(db.prepare('SELECT * FROM pharmacy_orders WHERE id = ?').get(order.id));
+}
+
+export function listPharmacyOrdersForPatient(userId) {
+  return db
+    .prepare(
+      `SELECT o.*, p.facility_name AS pharmacy_name
+       FROM pharmacy_orders o LEFT JOIN provider_profiles p ON p.user_id = o.pharmacy_id
+       WHERE o.user_id = ? ORDER BY o.created_at DESC LIMIT 200`,
+    )
+    .all(userId)
+    .map(pharmacyOrderFromRow);
+}
+
+export function listPharmacyOrdersForPharmacy(user) {
+  requireVerifiedPharmacy(user);
+  return db
+    .prepare(
+      `SELECT o.*, p.facility_name AS pharmacy_name
+       FROM pharmacy_orders o LEFT JOIN provider_profiles p ON p.user_id = o.pharmacy_id
+       WHERE o.pharmacy_id IS NULL OR o.pharmacy_id = ?
+       ORDER BY o.created_at DESC LIMIT 300`,
+    )
+    .all(user.id)
+    .map(pharmacyOrderFromRow);
+}
+
+export function updatePharmacyOrder(user, id, input) {
+  requireVerifiedPharmacy(user);
+  const order = db.prepare('SELECT * FROM pharmacy_orders WHERE id = ?').get(id);
+  if (!order) throw new RequestError('Order not found', 404);
+  if (order.pharmacy_id && order.pharmacy_id !== user.id) {
+    throw new RequestError('This order is assigned to another pharmacy', 409);
+  }
+  const status = PHARM_ORDER_STATUSES.includes(input.status) ? input.status : null;
+  if (!status) throw new RequestError('Invalid order status');
+  const claim = input.claim === true || status !== 'pending';
+  db.prepare('UPDATE pharmacy_orders SET status = ?, pharmacy_id = ? WHERE id = ?').run(
+    status,
+    claim ? user.id : order.pharmacy_id,
+    id,
+  );
+  if (order.prescription_id && status === 'delivered') {
+    db.prepare("UPDATE prescriptions SET status = 'dispensed' WHERE id = ? AND status = 'active'").run(order.prescription_id);
+  }
+  if (status === 'cancelled' && order.pharmacy_id === user.id) {
+    db.prepare('UPDATE pharmacy_orders SET pharmacy_id = NULL WHERE id = ?').run(id);
+  }
+  return pharmacyOrderFromRow(
+    db
+      .prepare(
+        `SELECT o.*, p.facility_name AS pharmacy_name
+         FROM pharmacy_orders o LEFT JOIN provider_profiles p ON p.user_id = o.pharmacy_id
+         WHERE o.id = ?`,
+      )
+      .get(id),
+  );
 }

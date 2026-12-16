@@ -12,8 +12,20 @@ import {
   cancelAppointment,
   db,
   getData,
+  cancelLabOrder,
+  cancelPrescription,
+  createLabOrder,
+  createPharmacyOrder,
+  createPrescription,
   getProviderProfile,
   listAudit,
+  listLabOrders,
+  listLabOrdersForStaff,
+  listLabTests,
+  listPharmacyOrdersForPatient,
+  listPharmacyOrdersForPharmacy,
+  listPrescriptionsByPrescriber,
+  listPrescriptionsForPatient,
   listUsers,
   login,
   logout,
@@ -24,6 +36,8 @@ import {
   setPermission,
   setUserStatus,
   toggleReminder,
+  updateLabOrderStatus,
+  updatePharmacyOrder,
   upsertProviderProfile,
   userForToken,
 } from './db.mjs';
@@ -240,6 +254,97 @@ const server = createServer(async (req, res) => {
     if (method === 'GET' && path === '/api/admin/audit') {
       requireAdmin(user);
       send(res, 200, { entries: listAudit(url.searchParams.get('limit')) });
+      return;
+    }
+
+    /* Laboratory */
+    if (method === 'GET' && path === '/api/lab/tests') {
+      send(res, 200, { tests: listLabTests() });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/lab/orders') {
+      const body = await readJson(req);
+      const order = createLabOrder(user, body);
+      audit(user.id, 'lab.order_created', `${order.id} total=${order.total}`);
+      send(res, 201, { order });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/lab/orders') {
+      if (['laboratory', 'hospital', 'admin'].includes(user.role ?? 'patient') && user.status === 'active') {
+        send(res, 200, { orders: listLabOrdersForStaff() });
+      } else {
+        send(res, 200, { orders: listLabOrders(user.id) });
+      }
+      return;
+    }
+
+    const labCancelMatch = path.match(/^\/api\/lab\/orders\/([^/]+)\/cancel$/);
+    if (method === 'POST' && labCancelMatch) {
+      send(res, 200, { order: cancelLabOrder(user.id, decodeURIComponent(labCancelMatch[1])) });
+      return;
+    }
+
+    const labStatusMatch = path.match(/^\/api\/lab\/orders\/([^/]+)\/status$/);
+    if (method === 'PATCH' && labStatusMatch) {
+      const body = await readJson(req);
+      const order = updateLabOrderStatus(user, decodeURIComponent(labStatusMatch[1]), body.status, body);
+      audit(user.id, 'lab.order_status', `${order.id} -> ${order.status}`);
+      send(res, 200, { order });
+      return;
+    }
+
+    /* Prescriptions */
+    if (method === 'POST' && path === '/api/prescriptions') {
+      const body = await readJson(req);
+      const prescription = createPrescription(user, body);
+      audit(user.id, 'rx.created', `${prescription.id} -> ${prescription.patientPhone}`);
+      send(res, 201, { prescription });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/prescriptions') {
+      if (['doctor', 'hospital'].includes(user.role ?? 'patient') && user.status === 'active') {
+        send(res, 200, { prescriptions: listPrescriptionsByPrescriber(user.id) });
+      } else {
+        send(res, 200, { prescriptions: listPrescriptionsForPatient(user.id, user.phone) });
+      }
+      return;
+    }
+
+    const rxCancelMatch = path.match(/^\/api\/prescriptions\/([^/]+)\/cancel$/);
+    if (method === 'POST' && rxCancelMatch) {
+      const prescription = cancelPrescription(user, decodeURIComponent(rxCancelMatch[1]));
+      audit(user.id, 'rx.cancelled', prescription.id);
+      send(res, 200, { prescription });
+      return;
+    }
+
+    /* Pharmacy orders */
+    if (method === 'POST' && path === '/api/pharmacy/orders') {
+      const body = await readJson(req);
+      const order = createPharmacyOrder(user, body);
+      audit(user.id, 'pharmacy.order_created', `${order.id} rx=${order.prescriptionId ?? '-'}`);
+      send(res, 201, { order });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/pharmacy/orders') {
+      if ((user.role ?? 'patient') === 'pharmacy') {
+        send(res, 200, { orders: listPharmacyOrdersForPharmacy(user) });
+      } else {
+        send(res, 200, { orders: listPharmacyOrdersForPatient(user.id) });
+      }
+      return;
+    }
+
+    const pharmMatch = path.match(/^\/api\/pharmacy\/orders\/([^/]+)$/);
+    if (method === 'PATCH' && pharmMatch) {
+      const body = await readJson(req);
+      const order = updatePharmacyOrder(user, decodeURIComponent(pharmMatch[1]), body);
+      audit(user.id, 'pharmacy.order_status', `${order.id} -> ${order.status}`);
+      send(res, 200, { order });
       return;
     }
 

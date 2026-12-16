@@ -41,6 +41,20 @@ const healthItems: MenuItem[] = [
     tone: 'gold',
   },
   {
+    icon: 'flask',
+    label: 'Laboratory',
+    sub: 'Book tests and track results',
+    href: '/lab',
+    tone: 'purple',
+  },
+  {
+    icon: 'medical',
+    label: 'Prescriptions',
+    sub: 'Digital prescriptions and pharmacy orders',
+    href: '/prescriptions',
+    tone: 'gold',
+  },
+  {
     icon: 'call',
     label: 'Emergency card',
     sub: 'Numbers, blood group and contacts',
