@@ -171,6 +171,22 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_pharm_orders_user ON pharmacy_orders (user_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_pharm_orders_pharmacy ON pharmacy_orders (pharmacy_id, status);
 
+  CREATE TABLE IF NOT EXISTS payments (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    provider TEXT NOT NULL,
+    reference TEXT NOT NULL UNIQUE,
+    amount REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'GHS',
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    metadata TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_payments_user ON payments (user_id, created_at);
+
   CREATE INDEX IF NOT EXISTS idx_appointments_circle ON appointments (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_reminders_circle ON reminders (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_activity_circle ON activity (circle_id, at);
@@ -1271,4 +1287,59 @@ export function updatePharmacyOrder(user, id, input) {
       )
       .get(id),
   );
+}
+
+/* ---------- Payments ---------- */
+
+export function createPaymentRecord(userId, { provider, reference, amount, currency = 'GHS', kind, metadata }) {
+  const id = makeId('pay');
+  const now = nowIso();
+  db.prepare(
+    `INSERT INTO payments (id, user_id, provider, reference, amount, currency, kind, status, metadata, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+  ).run(id, userId, provider, reference, amount, currency, kind, metadata ? JSON.stringify(metadata).slice(0, 2000) : null, now, now);
+  return paymentFromRow(db.prepare('SELECT * FROM payments WHERE id = ?').get(id));
+}
+
+function paymentFromRow(row) {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    provider: row.provider,
+    reference: row.reference,
+    amount: row.amount,
+    currency: row.currency,
+    kind: row.kind,
+    status: row.status,
+    metadata: row.metadata ? JSON.parse(row.metadata) : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function getPaymentByReference(reference) {
+  const row = db.prepare('SELECT * FROM payments WHERE reference = ?').get(String(reference));
+  return row ? paymentFromRow(row) : null;
+}
+
+export function updatePaymentStatus(reference, status) {
+  if (!['pending', 'success', 'failed', 'abandoned'].includes(status)) {
+    throw new RequestError('Invalid payment status');
+  }
+  db.prepare('UPDATE payments SET status = ?, updated_at = ? WHERE reference = ?').run(status, nowIso(), String(reference));
+  return getPaymentByReference(reference);
+}
+
+export function listPaymentsForUser(userId) {
+  return db
+    .prepare('SELECT * FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 200')
+    .all(userId)
+    .map(paymentFromRow);
+}
+
+export function listAllPayments(limit = 300) {
+  return db
+    .prepare('SELECT * FROM payments ORDER BY created_at DESC LIMIT ?')
+    .all(Math.min(Math.max(Number(limit) || 300, 1), 1000))
+    .map(paymentFromRow);
 }

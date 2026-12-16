@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
@@ -43,7 +44,18 @@ import {
   updatePharmacyOrder,
   upsertProviderProfile,
   userForToken,
+  createPaymentRecord,
+  getPaymentByReference,
+  listAllPayments,
+  listPaymentsForUser,
+  updatePaymentStatus,
 } from './db.mjs';
+import {
+  initializePaystack,
+  paymentProvider,
+  verifyPaystackSignature,
+  verifyWithProvider,
+} from './payments.mjs';
 
 const PORT = Number(process.env.PORT ?? 4000);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -96,6 +108,24 @@ function tokenFrom(req) {
   return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
 }
 
+function readRaw(req, maxBytes = MAX_BODY) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new RequestError('Request body is too large', 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 const server = createServer(async (req, res) => {
   const method = req.method ?? 'GET';
   let path = '/';
@@ -126,6 +156,26 @@ const server = createServer(async (req, res) => {
       } catch {
         send(res, 500, { error: 'Admin console unavailable' });
       }
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/payments/webhook') {
+      const raw = await readRaw(req);
+      const signature = String(req.headers['x-paystack-signature'] ?? '');
+      if (!verifyPaystackSignature(raw, signature)) {
+        throw new RequestError('Invalid webhook signature', 401);
+      }
+      let event;
+      try {
+        event = JSON.parse(raw.toString('utf8'));
+      } catch {
+        throw new RequestError('Invalid webhook payload');
+      }
+      if (event?.event === 'charge.success' && event?.data?.reference) {
+        updatePaymentStatus(String(event.data.reference), 'success');
+        audit(null, 'payment.webhook_success', String(event.data.reference));
+      }
+      send(res, 200, { received: true });
       return;
     }
 
@@ -360,6 +410,67 @@ const server = createServer(async (req, res) => {
       const order = updatePharmacyOrder(user, decodeURIComponent(pharmMatch[1]), body);
       audit(user.id, 'pharmacy.order_status', `${order.id} -> ${order.status}`);
       send(res, 200, { order });
+      return;
+    }
+
+    /* Payments */
+    if (method === 'POST' && path === '/api/payments/initialize') {
+      const provider = paymentProvider();
+      if (!provider) throw new RequestError('Online payments are not configured yet', 503);
+      const body = await readJson(req);
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) {
+        throw new RequestError('Amount must be between 0.01 and 100,000 GHS');
+      }
+      const kind = String(body.kind ?? 'general').slice(0, 60);
+      const reference = `MLP-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+      const payment = createPaymentRecord(user.id, {
+        provider,
+        reference,
+        amount,
+        kind,
+        metadata: { description: String(body.description ?? '').slice(0, 200) || null },
+      });
+      try {
+        const init = await initializePaystack({
+          email: `${user.phone.replace(/\D/g, '')}@medilink.gh`,
+          amountPesewas: Math.round(amount * 100),
+          reference,
+          callbackUrl: String(body.callbackUrl ?? '').slice(0, 500) || undefined,
+          metadata: { kind, paymentId: payment.id, userId: user.id },
+        });
+        send(res, 201, { payment, authorizationUrl: init.authorizationUrl });
+      } catch (error) {
+        updatePaymentStatus(reference, 'failed');
+        throw error;
+      }
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/payments') {
+      send(res, 200, { payments: listPaymentsForUser(user.id) });
+      return;
+    }
+
+    const payVerifyMatch = path.match(/^\/api\/payments\/([^/]+)\/verify$/);
+    if (method === 'GET' && payVerifyMatch) {
+      const reference = decodeURIComponent(payVerifyMatch[1]);
+      const payment = getPaymentByReference(reference);
+      if (!payment) throw new RequestError('Payment not found', 404);
+      if (payment.userId !== user.id && (user.role ?? 'patient') !== 'admin') {
+        throw new RequestError('Payment not found', 404);
+      }
+      if (payment.status === 'pending') {
+        const result = await verifyWithProvider(payment.provider, reference);
+        updatePaymentStatus(reference, result.status);
+      }
+      send(res, 200, { payment: getPaymentByReference(reference) });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/admin/payments') {
+      requireAdmin(user);
+      send(res, 200, { payments: listAllPayments(url.searchParams.get('limit')) });
       return;
     }
 
