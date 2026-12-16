@@ -572,3 +572,60 @@ export type VerifiedClinician = {
 export function fetchVerifiedClinicians(): Promise<{ clinicians: VerifiedClinician[] }> {
   return authed('/clinicians');
 }
+
+/* ---------- Schedules & consultations ---------- */
+
+export type ScheduleSlot = { day: number; start: string; end: string };
+
+export type ClinicianDetail = VerifiedClinician & { schedule: ScheduleSlot[] };
+
+export type ConsultationRequest = {
+  id: string;
+  doctorId: string;
+  doctorName: string | null;
+  memberId: string;
+  memberName: string;
+  date: string;
+  time: string;
+  mode: 'Virtual' | 'In person';
+  reason: string;
+  status: 'requested' | 'confirmed' | 'declined';
+  appointmentId: string | null;
+  createdAt: string;
+  respondedAt: string | null;
+};
+
+export function fetchClinician(id: string): Promise<{ clinician: ClinicianDetail }> {
+  return authed(`/clinicians/${encodeURIComponent(id)}`);
+}
+
+export function fetchMySchedule(): Promise<{ schedule: ScheduleSlot[] }> {
+  return authed('/provider/schedule');
+}
+
+export function saveMySchedule(slots: ScheduleSlot[]): Promise<{ schedule: ScheduleSlot[] }> {
+  return authed('/provider/schedule', 'PUT', { slots });
+}
+
+export function fetchConsultationRequests(): Promise<{ requests: ConsultationRequest[] }> {
+  return authed('/consultations');
+}
+
+export function createConsultation(input: {
+  doctorId: string;
+  memberId: string;
+  date: string;
+  time: string;
+  mode: 'Virtual' | 'In person';
+  reason: string;
+}): Promise<{ request: ConsultationRequest; data: AppData }> {
+  return authed('/consultations', 'POST', input);
+}
+
+export function respondConsultationRemote(
+  id: string,
+  action: 'confirm' | 'decline',
+  reschedule?: { date?: string; time?: string },
+): Promise<{ request: ConsultationRequest }> {
+  return authed(`/consultations/${encodeURIComponent(id)}/respond`, 'POST', { action, ...reschedule });
+}

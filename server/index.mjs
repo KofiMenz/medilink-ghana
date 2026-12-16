@@ -28,6 +28,13 @@ import {
   upsertFacilityProfile,
   listConsents,
   setConsent,
+  getProviderSchedule,
+  setProviderSchedule,
+  getClinicianDetail,
+  createConsultationRequest,
+  listConsultationRequests,
+  listConsultationRequestsForPatient,
+  respondConsultationRequest,
   listVerifiedClinicians,
   listMedications,
   getPharmacyStock,
@@ -490,6 +497,49 @@ const server = createServer(async (req, res) => {
 
     if (method === 'GET' && path === '/api/clinicians') {
       send(res, 200, { clinicians: listVerifiedClinicians() });
+      return;
+    }
+
+    const clinicianMatch = path.match(/^\/api\/clinicians\/([^/]+)$/);
+    if (method === 'GET' && clinicianMatch) {
+      send(res, 200, { clinician: getClinicianDetail(decodeURIComponent(clinicianMatch[1])) });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/provider/schedule') {
+      send(res, 200, { schedule: getProviderSchedule(user.id) });
+      return;
+    }
+
+    if (method === 'PUT' && path === '/api/provider/schedule') {
+      const body = await readJson(req);
+      const schedule = setProviderSchedule(user, body);
+      audit(user.id, 'provider.schedule_updated', `${schedule.length} slots`);
+      send(res, 200, { schedule });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/consultations') {
+      const body = await readJson(req);
+      const result = createConsultationRequest(user, body);
+      send(res, 201, result);
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/consultations') {
+      if (['doctor', 'nurse'].includes(user.role ?? 'patient')) {
+        send(res, 200, { requests: listConsultationRequests(user) });
+      } else {
+        send(res, 200, { requests: listConsultationRequestsForPatient(user.id) });
+      }
+      return;
+    }
+
+    const consultRespondMatch = path.match(/^\/api\/consultations\/([^/]+)\/respond$/);
+    if (method === 'POST' && consultRespondMatch) {
+      const body = await readJson(req);
+      const request = respondConsultationRequest(user, decodeURIComponent(consultRespondMatch[1]), body);
+      send(res, 200, { request });
       return;
     }
 

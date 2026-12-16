@@ -8,19 +8,24 @@ import { Button, Card, Chip, InlineNote, Loading, Row, Tag } from '@/components/
 import { colors, radius } from '@/constants/theme';
 import {
   ApiError,
+  fetchConsultationRequests,
   fetchFacilityMe,
   fetchLabOrders,
   fetchLabTests,
   fetchMedications,
+  fetchMySchedule,
   fetchPharmacyOrders,
   fetchPharmacyStock,
   fetchPrescriptions,
   fetchProviderMe,
+  respondConsultationRemote,
   saveFacilityProfile,
+  saveMySchedule,
   savePharmacyStock,
   saveProviderProfile,
   updateLabOrderStatusRemote,
   updatePharmacyOrderRemote,
+  type ConsultationRequest,
   type FacilityProfile,
   type LabOrder,
   type Medication,
@@ -28,6 +33,7 @@ import {
   type Prescription,
   type ProviderMe,
   type ProviderProfile,
+  type ScheduleSlot,
   type StockItem,
 } from '@/lib/api';
 import { useApp } from '@/store/app-store';
@@ -62,6 +68,15 @@ const rxStatusMeta: Record<string, { label: string; bg: string; fg: string }> = 
   dispensed: { label: 'Dispensed', bg: colors.blueSoft, fg: colors.blue },
   cancelled: { label: 'Cancelled', bg: colors.surfaceMuted, fg: colors.inkSoft },
 };
+
+const consultStatusMeta: Record<string, { label: string; bg: string; fg: string }> = {
+  requested: { label: 'New request', bg: colors.goldSoft, fg: '#8A6317' },
+  confirmed: { label: 'Confirmed', bg: colors.primarySoft, fg: colors.primary },
+  declined: { label: 'Declined', bg: colors.surfaceMuted, fg: colors.inkSoft },
+};
+
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function FormField({
   label,
@@ -132,6 +147,12 @@ export default function ProviderScreen() {
   const [stockSavingId, setStockSavingId] = useState<string | null>(null);
   const [stockSavedId, setStockSavedId] = useState<string | null>(null);
 
+  const [scheduleDraft, setScheduleDraft] = useState<Record<number, { on: boolean; start: string; end: string }>>({});
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [scheduleSaved, setScheduleSaved] = useState(false);
+  const [consultRequests, setConsultRequests] = useState<ConsultationRequest[]>([]);
+  const [consultBusy, setConsultBusy] = useState<string | null>(null);
+
   useEffect(() => {
     if (!me || me.status !== 'active') return;
     if (me.role === 'pharmacy') {
@@ -164,6 +185,20 @@ export default function ProviderScreen() {
     if (me.role === 'doctor' || me.role === 'hospital') {
       fetchPrescriptions()
         .then((result) => setMyPrescriptions(result.prescriptions))
+        .catch(() => {});
+    }
+    if (me.role === 'doctor' || me.role === 'nurse') {
+      fetchMySchedule()
+        .then((result) => {
+          const draft: Record<number, { on: boolean; start: string; end: string }> = {};
+          for (const slot of result.schedule as ScheduleSlot[]) {
+            draft[slot.day] = { on: true, start: slot.start, end: slot.end };
+          }
+          setScheduleDraft(draft);
+        })
+        .catch(() => {});
+      fetchConsultationRequests()
+        .then((result) => setConsultRequests(result.requests))
         .catch(() => {});
     }
     if (me.role === 'hospital') {
@@ -248,6 +283,46 @@ export default function ProviderScreen() {
       workspaceFail(err);
     } finally {
       setStockSavingId(null);
+    }
+  };
+
+  const saveSchedule = async () => {
+    if (scheduleSaving) return;
+    const slots = Object.entries(scheduleDraft)
+      .filter(([, slot]) => slot.on)
+      .map(([day, slot]) => ({ day: Number(day), start: slot.start.trim(), end: slot.end.trim() }));
+    setScheduleSaving(true);
+    setWorkspaceError('');
+    setScheduleSaved(false);
+    try {
+      const result = await saveMySchedule(slots);
+      const draft: Record<number, { on: boolean; start: string; end: string }> = {};
+      for (const slot of result.schedule) {
+        draft[slot.day] = { on: true, start: slot.start, end: slot.end };
+      }
+      setScheduleDraft(draft);
+      setScheduleSaved(true);
+      setTimeout(() => setScheduleSaved(false), 3000);
+    } catch (err) {
+      workspaceFail(err);
+    } finally {
+      setScheduleSaving(false);
+    }
+  };
+
+  const respondConsult = async (request: ConsultationRequest, action: 'confirm' | 'decline') => {
+    if (consultBusy) return;
+    setConsultBusy(request.id);
+    setWorkspaceError('');
+    try {
+      const result = await respondConsultationRemote(request.id, action);
+      setConsultRequests((current) =>
+        current.map((item) => (item.id === request.id ? { ...item, ...result.request } : item)),
+      );
+    } catch (err) {
+      workspaceFail(err);
+    } finally {
+      setConsultBusy(null);
     }
   };
 
@@ -734,6 +809,127 @@ export default function ProviderScreen() {
         </Card>
       ) : null}
 
+      {['doctor', 'nurse'].includes(role) && status === 'active' ? (
+        <Card style={{ gap: 12 }}>
+          <Text style={styles.sectionLabel}>Weekly availability</Text>
+          <Text style={styles.hint}>
+            Patients can only book consultation slots inside these hours. Times are 24-hour HH:MM.
+          </Text>
+          {DAY_ORDER.map((day) => {
+            const slot = scheduleDraft[day] ?? { on: false, start: '09:00', end: '17:00' };
+            return (
+              <View key={day} style={styles.scheduleRow}>
+                <Pressable
+                  onPress={() =>
+                    setScheduleDraft((current) => ({
+                      ...current,
+                      [day]: { ...slot, on: !slot.on },
+                    }))
+                  }
+                  style={[styles.dayToggle, slot.on && styles.dayToggleOn]}>
+                  <Text style={[styles.dayToggleText, slot.on && styles.dayToggleTextOn]}>
+                    {DAY_NAMES[day]}
+                  </Text>
+                </Pressable>
+                {slot.on ? (
+                  <>
+                    <TextInput
+                      value={slot.start}
+                      onChangeText={(text) =>
+                        setScheduleDraft((current) => ({
+                          ...current,
+                          [day]: { ...slot, start: text },
+                        }))
+                      }
+                      placeholder="09:00"
+                      keyboardType="numbers-and-punctuation"
+                      style={[styles.stockInput, { width: 64 }]}
+                    />
+                    <Text style={styles.scheduleDash}>–</Text>
+                    <TextInput
+                      value={slot.end}
+                      onChangeText={(text) =>
+                        setScheduleDraft((current) => ({
+                          ...current,
+                          [day]: { ...slot, end: text },
+                        }))
+                      }
+                      placeholder="17:00"
+                      keyboardType="numbers-and-punctuation"
+                      style={[styles.stockInput, { width: 64 }]}
+                    />
+                  </>
+                ) : (
+                  <Text style={styles.scheduleOff}>Not available</Text>
+                )}
+              </View>
+            );
+          })}
+          {scheduleSaved ? (
+            <Row gap={6} style={{ alignItems: 'center' }}>
+              <Ionicons name="checkmark-circle" size={15} color={colors.primary} />
+              <Text style={styles.saved}>Availability saved</Text>
+            </Row>
+          ) : null}
+          <Button
+            label={scheduleSaving ? 'Saving…' : 'Save availability'}
+            icon="time-outline"
+            variant="soft"
+            disabled={scheduleSaving}
+            onPress={saveSchedule}
+          />
+        </Card>
+      ) : null}
+
+      {['doctor', 'nurse'].includes(role) && status === 'active' ? (
+        <Card style={{ gap: 10 }}>
+          <Text style={styles.sectionLabel}>Consultation requests</Text>
+          <Text style={styles.hint}>
+            Patients request slots within your availability. Confirming updates their appointment.
+          </Text>
+          {consultRequests.length === 0 ? (
+            <Text style={styles.emptyText}>No consultation requests yet.</Text>
+          ) : (
+            consultRequests.map((request) => {
+              const busy = consultBusy === request.id;
+              const meta = consultStatusMeta[request.status] ?? consultStatusMeta.requested;
+              return (
+                <View key={request.id} style={styles.orderBox}>
+                  <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.orderTitle}>
+                        {request.memberName} • {request.date} {request.time}
+                      </Text>
+                      <Text style={styles.orderMeta}>
+                        {request.mode} • {request.reason}
+                      </Text>
+                    </View>
+                    <Tag label={meta.label} background={meta.bg} color={meta.fg} />
+                  </Row>
+                  {request.status === 'requested' ? (
+                    <Row gap={8}>
+                      <Button
+                        label={busy ? '…' : 'Confirm'}
+                        size="sm"
+                        disabled={!!consultBusy}
+                        onPress={() => respondConsult(request, 'confirm')}
+                      />
+                      <Button
+                        label="Decline"
+                        size="sm"
+                        variant="ghost"
+                        disabled={!!consultBusy}
+                        onPress={() => respondConsult(request, 'decline')}
+                      />
+                    </Row>
+                  ) : null}
+                </View>
+              );
+            })
+          )}
+        </Card>
+      ) : null}
+
       {['doctor', 'hospital'].includes(role) && status === 'active' ? (
         <Card style={{ gap: 10 }}>
           <Text style={styles.sectionLabel}>Prescriptions issued</Text>
@@ -843,4 +1039,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  scheduleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dayToggle: {
+    width: 52,
+    height: 32,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayToggleOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  dayToggleText: { fontSize: 10.5, fontWeight: '800', color: colors.inkSoft },
+  dayToggleTextOn: { color: colors.white },
+  scheduleDash: { fontSize: 12, color: colors.inkFaint },
+  scheduleOff: { fontSize: 11, color: colors.inkFaint, fontStyle: 'italic' },
 });

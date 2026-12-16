@@ -254,7 +254,10 @@ export default function CareScreen() {
                 <Text style={styles.listHint}>Registered on MediLink</Text>
               </View>
               {filteredLiveClinicians.map((clinician) => (
-                <Card key={clinician.id} style={{ gap: 8 }}>
+                <Card
+                  key={clinician.id}
+                  style={{ gap: 8 }}
+                  onPress={() => router.push(`/clinician/${clinician.id}` as never)}>
                   <Row gap={11}>
                     <Avatar name={clinician.name} color={colors.primary} size={44} />
                     <View style={{ flex: 1, gap: 2 }}>

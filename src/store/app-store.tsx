@@ -9,6 +9,7 @@ import {
   cancelAppointmentRemote,
   createAppointment,
   createReadingRemote,
+  createConsultation,
   deleteReadingRemote,
   demoLogin,
   fetchBootstrap,
@@ -377,6 +378,14 @@ type AppContextValue = {
   setPermission: (memberId: string, key: PermissionKey, value: boolean) => void;
   addMember: (input: { name: string; relation: string; age?: number; permissions: Permissions }) => FamilyMember;
   joinCircle: (code: string) => Promise<void>;
+  requestConsultation: (input: {
+    doctorId: string;
+    memberId: string;
+    date: string;
+    time: string;
+    mode: 'Virtual' | 'In person';
+    reason: string;
+  }) => Promise<void>;
   resetDemo: () => void;
 };
 
@@ -732,6 +741,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [enqueue],
   );
 
+  const requestConsultation = useCallback(
+    async (input: {
+      doctorId: string;
+      memberId: string;
+      date: string;
+      time: string;
+      mode: 'Virtual' | 'In person';
+      reason: string;
+    }) => {
+      const next = await enqueue(() => createConsultation(input).then((result) => result.data));
+      setData(next);
+      setBackend('online');
+    },
+    [enqueue],
+  );
+
   const resetDemo = useCallback(() => {
     setData(seed());
     pushRemote(resetRemote);
@@ -760,6 +785,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setPermission,
       addMember,
       joinCircle,
+      requestConsultation,
       resetDemo,
     }),
     [
@@ -783,6 +809,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setPermission,
       addMember,
       joinCircle,
+      requestConsultation,
       resetDemo,
     ],
   );

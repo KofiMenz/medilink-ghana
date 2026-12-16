@@ -205,6 +205,32 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS provider_schedules (
+    user_id TEXT PRIMARY KEY REFERENCES users(id),
+    schedule TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS consultation_requests (
+    id TEXT PRIMARY KEY,
+    doctor_id TEXT NOT NULL REFERENCES users(id),
+    patient_user_id TEXT NOT NULL REFERENCES users(id),
+    circle_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    member_name TEXT NOT NULL,
+    date TEXT NOT NULL,
+    time TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'requested',
+    appointment_id TEXT,
+    created_at TEXT NOT NULL,
+    responded_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_consult_doctor ON consultation_requests (doctor_id, status);
+  CREATE INDEX IF NOT EXISTS idx_consult_patient ON consultation_requests (patient_user_id, created_at);
+
   CREATE TABLE IF NOT EXISTS medications (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -885,6 +911,7 @@ export function cancelAppointment(circleId, id) {
   if (!appointment) throw new RequestError('Appointment not found', 404);
   if (appointment.status !== 'cancelled') {
     db.prepare("UPDATE appointments SET status = 'cancelled' WHERE circle_id = ? AND id = ?").run(circleId, id);
+    db.prepare("UPDATE consultation_requests SET status = 'declined', responded_at = ? WHERE appointment_id = ? AND status = 'requested'").run(nowIso(), id);
     addActivity(circleId, `Cancelled ${appointment.detail.toLowerCase()} for ${appointment.patient_name}`);
   }
   return getData(circleId);
@@ -1867,4 +1894,247 @@ export function listVerifiedClinicians() {
       bio: row.bio,
       licenseVerified: Boolean(row.license_number),
     }));
+}
+
+
+/* ---------- Provider schedules & consultations ---------- */
+
+const SCHEDULE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function toMinutes(value) {
+  const [h, m] = String(value).split(':').map(Number);
+  return h * 60 + m;
+}
+
+function requireClinician(user) {
+  if (!['doctor', 'nurse'].includes(user.role ?? 'patient') || user.status !== 'active') {
+    throw new RequestError('A verified doctor or nurse account is required', 403);
+  }
+}
+
+function normalizeSchedule(input) {
+  const raw = Array.isArray(input?.slots) ? input.slots : Array.isArray(input?.schedule) ? input.schedule : null;
+  if (!raw) throw new RequestError('Schedule slots are required');
+  if (raw.length > 21) throw new RequestError('Too many schedule slots');
+  const slots = [];
+  const seen = new Set();
+  for (const slot of raw) {
+    const day = Number(slot?.day);
+    const start = String(slot?.start ?? '');
+    const end = String(slot?.end ?? '');
+    if (!Number.isInteger(day) || day < 0 || day > 6) throw new RequestError('Schedule day must be 0-6');
+    if (!SCHEDULE_TIME.test(start) || !SCHEDULE_TIME.test(end)) {
+      throw new RequestError('Schedule times must use HH:MM (24-hour)');
+    }
+    if (toMinutes(end) <= toMinutes(start)) throw new RequestError('Schedule end must be after start');
+    if (toMinutes(end) - toMinutes(start) > 12 * 60) throw new RequestError('Schedule blocks cannot exceed 12 hours');
+    const key = `${day}|${start}|${end}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    slots.push({ day, start, end });
+  }
+  slots.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
+  return slots;
+}
+
+export function getProviderSchedule(userId) {
+  const row = db.prepare('SELECT schedule FROM provider_schedules WHERE user_id = ?').get(userId);
+  return row ? JSON.parse(row.schedule) : [];
+}
+
+export function setProviderSchedule(user, input) {
+  requireClinician(user);
+  const slots = normalizeSchedule(input);
+  db.prepare(
+    `INSERT INTO provider_schedules (user_id, schedule, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET schedule = excluded.schedule, updated_at = excluded.updated_at`,
+  ).run(user.id, JSON.stringify(slots), nowIso());
+  return slots;
+}
+
+function scheduleCovers(slots, date, time) {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  const minutes = toMinutes(time);
+  return slots.some((slot) => slot.day === day && minutes >= toMinutes(slot.start) && minutes < toMinutes(slot.end));
+}
+
+export function getClinicianDetail(id) {
+  const row = db
+    .prepare(
+      `SELECT u.id, u.name, u.role, p.facility_name, p.specialization, p.license_number, p.city, p.bio
+       FROM users u JOIN provider_profiles p ON p.user_id = u.id
+       WHERE u.id = ? AND u.role IN ('doctor', 'nurse') AND u.status = 'active'`,
+    )
+    .get(String(id));
+  if (!row) throw new RequestError('Clinician not found', 404);
+  return {
+    id: row.id,
+    name: row.name,
+    role: row.role,
+    facilityName: row.facility_name,
+    specialization: row.specialization,
+    city: row.city,
+    bio: row.bio,
+    licenseVerified: Boolean(row.license_number),
+    schedule: getProviderSchedule(row.id),
+  };
+}
+
+function consultationFromRow(row) {
+  return {
+    id: row.id,
+    doctorId: row.doctor_id,
+    doctorName: row.doctor_name ?? null,
+    memberId: row.member_id,
+    memberName: row.member_name,
+    date: row.date,
+    time: row.time,
+    mode: row.mode,
+    reason: row.reason,
+    status: row.status,
+    appointmentId: row.appointment_id,
+    createdAt: row.created_at,
+    respondedAt: row.responded_at,
+  };
+}
+
+export function createConsultationRequest(user, input) {
+  const doctor = db
+    .prepare("SELECT u.*, p.facility_name, p.city AS profile_city, p.specialization FROM users u LEFT JOIN provider_profiles p ON p.user_id = u.id WHERE u.id = ?")
+    .get(String(input.doctorId ?? input.clinicianId ?? ''));
+  if (!doctor || !['doctor', 'nurse'].includes(doctor.role) || doctor.status !== 'active') {
+    throw new RequestError('Clinician not found', 404);
+  }
+  const member = getMember(user.circle_id, String(input.memberId ?? 'self'));
+  const date = text(input.date, 'Date', 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RequestError('Date must use YYYY-MM-DD');
+  const today = nowIso().slice(0, 10);
+  if (date < today) throw new RequestError('Pick a date in the future');
+  const time = text(input.time, 'Time', 5);
+  if (!SCHEDULE_TIME.test(time)) throw new RequestError('Time must use HH:MM (24-hour)');
+  const mode = input.mode === 'In person' ? 'In person' : 'Virtual';
+  const reason = text(input.reason, 'Reason for consultation', 500);
+  const slots = getProviderSchedule(doctor.id);
+  if (slots.length === 0) throw new RequestError('This clinician has not published availability yet', 409);
+  if (!scheduleCovers(slots, date, time)) {
+    throw new RequestError('That time is outside the clinician\u2019s published availability', 409);
+  }
+
+  const id = makeId('con');
+  const appointmentId = makeId('a');
+  let ref = makeRef();
+  while (db.prepare('SELECT 1 FROM appointments WHERE circle_id = ? AND ref = ?').get(user.circle_id, ref)) {
+    ref = makeRef();
+  }
+  const location = mode === 'Virtual' ? 'Virtual consultation' : doctor.facility_name ?? doctor.profile_city ?? 'In person';
+  const createdAt = nowIso();
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `INSERT INTO consultation_requests (id, doctor_id, patient_user_id, circle_id, member_id, member_name,
+        date, time, mode, reason, status, appointment_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?)`,
+    ).run(id, doctor.id, user.id, user.circle_id, member.id, member.name, date, time, mode, reason, appointmentId, createdAt);
+    db.prepare(
+      `INSERT INTO appointments (circle_id, id, kind, patient_id, patient_name, provider_id, provider_name,
+        detail, location, date, time, mode, reason, status, ref, fee, created_at, position)
+       VALUES (?, ?, 'doctor', ?, ?, ?, ?, 'Consultation', ?, ?, ?, ?, ?, 'requested', ?, NULL, ?, ?)`,
+    ).run(
+      user.circle_id,
+      appointmentId,
+      member.id,
+      member.name,
+      doctor.id,
+      doctor.name,
+      location,
+      date,
+      time,
+      mode,
+      reason,
+      ref,
+      createdAt,
+      nextPosition('appointments', user.circle_id),
+    );
+    addActivity(user.circle_id, `Requested a consultation with ${doctor.name} for ${member.name}`, member.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  audit(user.id, 'consultation.requested', `${id} doctor=${doctor.id} ${date} ${time}`);
+  return { request: consultationFromRow(db.prepare('SELECT * FROM consultation_requests WHERE id = ?').get(id)), data: getData(user.circle_id) };
+}
+
+export function listConsultationRequests(doctor) {
+  requireClinician(doctor);
+  return db
+    .prepare(
+      `SELECT r.*, u.name AS doctor_name FROM consultation_requests r
+       JOIN users u ON u.id = r.doctor_id
+       WHERE r.doctor_id = ? ORDER BY r.created_at DESC LIMIT 300`,
+    )
+    .all(doctor.id)
+    .map(consultationFromRow);
+}
+
+export function listConsultationRequestsForPatient(userId) {
+  return db
+    .prepare(
+      `SELECT r.*, u.name AS doctor_name FROM consultation_requests r
+       JOIN users u ON u.id = r.doctor_id
+       WHERE r.patient_user_id = ? ORDER BY r.created_at DESC LIMIT 200`,
+    )
+    .all(userId)
+    .map(consultationFromRow);
+}
+
+export function respondConsultationRequest(doctor, id, input) {
+  requireClinician(doctor);
+  const request = db.prepare('SELECT * FROM consultation_requests WHERE id = ? AND doctor_id = ?').get(String(id), doctor.id);
+  if (!request) throw new RequestError('Request not found', 404);
+  if (request.status !== 'requested') throw new RequestError('This request has already been answered', 409);
+  const action = input.action === 'confirm' ? 'confirm' : input.action === 'decline' ? 'decline' : null;
+  if (!action) throw new RequestError('Action must be confirm or decline');
+
+  let date = request.date;
+  let time = request.time;
+  if (action === 'confirm' && (input.date || input.time)) {
+    date = input.date ? text(input.date, 'Date', 10) : date;
+    time = input.time ? text(input.time, 'Time', 5) : time;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RequestError('Date must use YYYY-MM-DD');
+    if (!SCHEDULE_TIME.test(time)) throw new RequestError('Time must use HH:MM (24-hour)');
+    const slots = getProviderSchedule(doctor.id);
+    if (slots.length > 0 && !scheduleCovers(slots, date, time)) {
+      throw new RequestError('The new time is outside your published availability', 409);
+    }
+  }
+
+  const status = action === 'confirm' ? 'confirmed' : 'declined';
+  const appointmentStatus = action === 'confirm' ? 'confirmed' : 'cancelled';
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE consultation_requests SET status = ?, responded_at = ? WHERE id = ?').run(
+      status,
+      nowIso(),
+      request.id,
+    );
+    db.prepare('UPDATE appointments SET status = ?, date = ?, time = ? WHERE id = ?').run(
+      appointmentStatus,
+      date,
+      time,
+      request.appointment_id,
+    );
+    addActivity(
+      request.circle_id,
+      `${doctor.name} ${action === 'confirm' ? 'confirmed' : 'declined'} the consultation for ${request.member_name}`,
+      request.member_id,
+    );
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  audit(doctor.id, `consultation.${action}`, request.id);
+  return consultationFromRow(db.prepare('SELECT * FROM consultation_requests WHERE id = ?').get(request.id));
 }
