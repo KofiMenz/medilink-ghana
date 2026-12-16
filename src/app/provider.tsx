@@ -8,8 +8,17 @@ import { Button, Card, InlineNote, Loading, Row, Tag } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import {
   ApiError,
+  fetchLabOrders,
+  fetchLabTests,
+  fetchPharmacyOrders,
+  fetchPrescriptions,
   fetchProviderMe,
   saveProviderProfile,
+  updateLabOrderStatusRemote,
+  updatePharmacyOrderRemote,
+  type LabOrder,
+  type PharmacyOrder,
+  type Prescription,
   type ProviderMe,
   type ProviderProfile,
 } from '@/lib/api';
@@ -21,6 +30,29 @@ const roleLabels: Record<string, string> = {
   hospital: 'Hospital / Clinic',
   pharmacy: 'Pharmacy',
   laboratory: 'Laboratory',
+};
+
+const orderStatusMeta: Record<string, { label: string; bg: string; fg: string }> = {
+  pending: { label: 'New', bg: colors.goldSoft, fg: '#8A6317' },
+  confirmed: { label: 'Confirmed', bg: colors.blueSoft, fg: colors.blue },
+  preparing: { label: 'Preparing', bg: colors.purpleSoft, fg: colors.purple },
+  ready: { label: 'Ready', bg: colors.primarySoft, fg: colors.primary },
+  delivered: { label: 'Delivered', bg: colors.primarySoft, fg: colors.primary },
+  cancelled: { label: 'Cancelled', bg: colors.surfaceMuted, fg: colors.inkSoft },
+};
+
+const labStatusMeta: Record<string, { label: string; bg: string; fg: string }> = {
+  requested: { label: 'Requested', bg: colors.goldSoft, fg: '#8A6317' },
+  scheduled: { label: 'Scheduled', bg: colors.blueSoft, fg: colors.blue },
+  sample_collected: { label: 'Sample collected', bg: colors.purpleSoft, fg: colors.purple },
+  resulted: { label: 'Resulted', bg: colors.primarySoft, fg: colors.primary },
+  cancelled: { label: 'Cancelled', bg: colors.surfaceMuted, fg: colors.inkSoft },
+};
+
+const rxStatusMeta: Record<string, { label: string; bg: string; fg: string }> = {
+  active: { label: 'Active', bg: colors.primarySoft, fg: colors.primary },
+  dispensed: { label: 'Dispensed', bg: colors.blueSoft, fg: colors.blue },
+  cancelled: { label: 'Cancelled', bg: colors.surfaceMuted, fg: colors.inkSoft },
 };
 
 function FormField({
@@ -67,6 +99,72 @@ export default function ProviderScreen() {
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
   const [bio, setBio] = useState('');
+
+  const [pharmacyOrders, setPharmacyOrders] = useState<PharmacyOrder[]>([]);
+  const [labOrders, setLabOrders] = useState<LabOrder[]>([]);
+  const [labTests, setLabTests] = useState<{ code: string; name: string }[]>([]);
+  const [myPrescriptions, setMyPrescriptions] = useState<Prescription[]>([]);
+  const [resultRefs, setResultRefs] = useState<Record<string, string>>({});
+  const [orderBusy, setOrderBusy] = useState<string | null>(null);
+  const [workspaceError, setWorkspaceError] = useState('');
+
+  useEffect(() => {
+    if (!me || me.status !== 'active') return;
+    if (me.role === 'pharmacy') {
+      fetchPharmacyOrders()
+        .then((result) => setPharmacyOrders(result.orders))
+        .catch(() => {});
+    }
+    if (me.role === 'laboratory' || me.role === 'hospital') {
+      fetchLabOrders()
+        .then((result) => setLabOrders(result.orders))
+        .catch(() => {});
+      fetchLabTests()
+        .then((result) => setLabTests(result.tests))
+        .catch(() => {});
+    }
+    if (me.role === 'doctor' || me.role === 'hospital') {
+      fetchPrescriptions()
+        .then((result) => setMyPrescriptions(result.prescriptions))
+        .catch(() => {});
+    }
+  }, [me]);
+
+  const workspaceFail = (err: unknown) =>
+    setWorkspaceError(err instanceof ApiError ? err.message : 'Action failed. Try again.');
+
+  const advancePharmacyOrder = async (order: PharmacyOrder, status: string) => {
+    if (orderBusy) return;
+    setOrderBusy(order.id);
+    setWorkspaceError('');
+    try {
+      const result = await updatePharmacyOrderRemote(order.id, { status, claim: true });
+      setPharmacyOrders((current) => current.map((item) => (item.id === order.id ? result.order : item)));
+    } catch (err) {
+      workspaceFail(err);
+    } finally {
+      setOrderBusy(null);
+    }
+  };
+
+  const advanceLabOrder = async (order: LabOrder, status: string) => {
+    if (orderBusy) return;
+    setOrderBusy(order.id);
+    setWorkspaceError('');
+    try {
+      const result = await updateLabOrderStatusRemote(order.id, {
+        status,
+        ...(status === 'resulted' && resultRefs[order.id]?.trim()
+          ? { resultRef: resultRefs[order.id].trim() }
+          : {}),
+      });
+      setLabOrders((current) => current.map((item) => (item.id === order.id ? result.order : item)));
+    } catch (err) {
+      workspaceFail(err);
+    } finally {
+      setOrderBusy(null);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -232,6 +330,159 @@ export default function ProviderScreen() {
           </InlineNote>
         </Card>
       )}
+
+      {workspaceError ? (
+        <InlineNote icon="alert-circle-outline" tone="warn">
+          {workspaceError}
+        </InlineNote>
+      ) : null}
+
+      {role === 'pharmacy' && status === 'active' ? (
+        <Card style={{ gap: 10 }}>
+          <Text style={styles.sectionLabel}>Pharmacy orders</Text>
+          <Text style={styles.hint}>
+            Orders appear here for all verified pharmacies until one accepts. Only verified
+            pharmacies can dispense prescription items.
+          </Text>
+          {pharmacyOrders.length === 0 ? (
+            <Text style={styles.emptyText}>No orders yet.</Text>
+          ) : (
+            pharmacyOrders.map((order) => {
+              const meta = orderStatusMeta[order.status] ?? orderStatusMeta.pending;
+              const busy = orderBusy === order.id;
+              return (
+                <View key={order.id} style={styles.orderBox}>
+                  <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.orderTitle}>
+                        {order.items.map((item) => `${item.name}${item.qty > 1 ? ` ×${item.qty}` : ''}`).join(', ')}
+                      </Text>
+                      <Text style={styles.orderMeta}>
+                        {order.fulfilment === 'delivery' ? `Delivery — ${order.address ?? ''}` : 'Pharmacy pickup'}
+                        {order.prescriptionId ? ' • Against prescription' : ''}
+                      </Text>
+                    </View>
+                    <Tag label={meta.label} background={meta.bg} color={meta.fg} />
+                  </Row>
+                  {order.status !== 'delivered' && order.status !== 'cancelled' ? (
+                    <Row gap={8} style={{ flexWrap: 'wrap' }}>
+                      {order.status === 'pending' ? (
+                        <>
+                          <Button label={busy ? '…' : 'Accept'} size="sm" disabled={!!orderBusy} onPress={() => advancePharmacyOrder(order, 'confirmed')} />
+                          <Button label="Decline" size="sm" variant="ghost" disabled={!!orderBusy} onPress={() => advancePharmacyOrder(order, 'cancelled')} />
+                        </>
+                      ) : null}
+                      {order.status === 'confirmed' ? (
+                        <Button label={busy ? '…' : 'Start preparing'} size="sm" disabled={!!orderBusy} onPress={() => advancePharmacyOrder(order, 'preparing')} />
+                      ) : null}
+                      {order.status === 'preparing' ? (
+                        <Button label={busy ? '…' : 'Mark ready'} size="sm" disabled={!!orderBusy} onPress={() => advancePharmacyOrder(order, 'ready')} />
+                      ) : null}
+                      {order.status === 'ready' ? (
+                        <Button label={busy ? '…' : 'Mark delivered'} size="sm" variant="gold" disabled={!!orderBusy} onPress={() => advancePharmacyOrder(order, 'delivered')} />
+                      ) : null}
+                    </Row>
+                  ) : null}
+                </View>
+              );
+            })
+          )}
+        </Card>
+      ) : null}
+
+      {['laboratory', 'hospital'].includes(role) && status === 'active' ? (
+        <Card style={{ gap: 10 }}>
+          <Text style={styles.sectionLabel}>Laboratory orders</Text>
+          {labOrders.length === 0 ? (
+            <Text style={styles.emptyText}>No lab orders yet.</Text>
+          ) : (
+            labOrders.map((order) => {
+              const meta = labStatusMeta[order.status] ?? labStatusMeta.requested;
+              const busy = orderBusy === order.id;
+              const testNames = order.testCodes
+                .map((code) => labTests.find((test) => test.code === code)?.name ?? code)
+                .join(', ');
+              const next: Record<string, { status: string; label: string }> = {
+                requested: { status: 'scheduled', label: 'Schedule' },
+                scheduled: { status: 'sample_collected', label: 'Sample collected' },
+                sample_collected: { status: 'resulted', label: 'Mark resulted' },
+              };
+              const step = next[order.status];
+              return (
+                <View key={order.id} style={styles.orderBox}>
+                  <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.orderTitle}>{testNames}</Text>
+                      <Text style={styles.orderMeta}>
+                        {order.patientName}
+                        {order.scheduledDate ? ` • ${order.scheduledDate}` : ''}
+                        {` • GH₵${order.total.toFixed(0)}`}
+                      </Text>
+                    </View>
+                    <Tag label={meta.label} background={meta.bg} color={meta.fg} />
+                  </Row>
+                  {order.status === 'sample_collected' ? (
+                    <TextInput
+                      value={resultRefs[order.id] ?? ''}
+                      onChangeText={(text) => setResultRefs((current) => ({ ...current, [order.id]: text }))}
+                      placeholder="Result reference (optional)"
+                      style={styles.refInput}
+                    />
+                  ) : null}
+                  {step || order.status === 'requested' || order.status === 'scheduled' ? (
+                    <Row gap={8} style={{ flexWrap: 'wrap' }}>
+                      {step ? (
+                        <Button
+                          label={busy ? '…' : step.label}
+                          size="sm"
+                          disabled={!!orderBusy}
+                          onPress={() => advanceLabOrder(order, step.status)}
+                        />
+                      ) : null}
+                      {order.status === 'requested' || order.status === 'scheduled' ? (
+                        <Button
+                          label="Cancel"
+                          size="sm"
+                          variant="ghost"
+                          disabled={!!orderBusy}
+                          onPress={() => advanceLabOrder(order, 'cancelled')}
+                        />
+                      ) : null}
+                    </Row>
+                  ) : null}
+                </View>
+              );
+            })
+          )}
+        </Card>
+      ) : null}
+
+      {['doctor', 'hospital'].includes(role) && status === 'active' ? (
+        <Card style={{ gap: 10 }}>
+          <Text style={styles.sectionLabel}>Prescriptions issued</Text>
+          {myPrescriptions.length === 0 ? (
+            <Text style={styles.emptyText}>No prescriptions issued yet. Use the Prescriptions screen to create one.</Text>
+          ) : (
+            myPrescriptions.map((rx) => {
+              const meta = rxStatusMeta[rx.status] ?? rxStatusMeta.active;
+              return (
+                <View key={rx.id} style={styles.orderBox}>
+                  <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.orderTitle}>{rx.patientName}</Text>
+                      <Text style={styles.orderMeta}>
+                        {rx.items.length} item{rx.items.length > 1 ? 's' : ''} • {rx.createdAt.slice(0, 10)}
+                        {rx.patientPhone ? ` • ${rx.patientPhone}` : ''}
+                      </Text>
+                    </View>
+                    <Tag label={meta.label} background={meta.bg} color={meta.fg} />
+                  </Row>
+                </View>
+              );
+            })
+          )}
+        </Card>
+      ) : null}
     </Screen>
   );
 }
@@ -265,4 +516,26 @@ const styles = StyleSheet.create({
   },
   error: { fontSize: 12, fontWeight: '600', color: colors.emergencyDark },
   saved: { fontSize: 12, fontWeight: '700', color: colors.primary },
+  hint: { fontSize: 11, color: colors.inkSoft, lineHeight: 16 },
+  emptyText: { fontSize: 12, color: colors.inkFaint, fontStyle: 'italic' },
+  orderBox: {
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    padding: 12,
+    gap: 9,
+    backgroundColor: colors.surfaceMuted,
+  },
+  orderTitle: { fontSize: 13, fontWeight: '700', color: colors.ink },
+  orderMeta: { fontSize: 10.5, color: colors.inkSoft },
+  refInput: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    height: 40,
+    fontSize: 13,
+    color: colors.ink,
+  },
 });

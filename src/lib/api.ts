@@ -310,6 +310,13 @@ export function cancelLabOrderRemote(id: string): Promise<{ order: LabOrder }> {
   return authed(`/lab/orders/${encodeURIComponent(id)}/cancel`, 'POST');
 }
 
+export function updateLabOrderStatusRemote(
+  id: string,
+  input: { status: string; scheduledDate?: string; resultRef?: string },
+): Promise<{ order: LabOrder }> {
+  return authed(`/lab/orders/${encodeURIComponent(id)}/status`, 'PATCH', input);
+}
+
 /* ---------- Prescriptions & pharmacy ---------- */
 
 export type PrescriptionItem = {
