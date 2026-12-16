@@ -4,18 +4,21 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Screen } from '@/components/screen';
 import { ScreenHeader } from '@/components/screen-header';
-import { Button, Card, InlineNote, Loading, Row, Tag } from '@/components/ui';
+import { Button, Card, Chip, InlineNote, Loading, Row, Tag } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import {
   ApiError,
+  fetchFacilityMe,
   fetchLabOrders,
   fetchLabTests,
   fetchPharmacyOrders,
   fetchPrescriptions,
   fetchProviderMe,
+  saveFacilityProfile,
   saveProviderProfile,
   updateLabOrderStatusRemote,
   updatePharmacyOrderRemote,
+  type FacilityProfile,
   type LabOrder,
   type PharmacyOrder,
   type Prescription,
@@ -108,6 +111,15 @@ export default function ProviderScreen() {
   const [orderBusy, setOrderBusy] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState('');
 
+  const [facility, setFacility] = useState<FacilityProfile | null>(null);
+  const [facilityType, setFacilityType] = useState('hospital');
+  const [departmentsText, setDepartmentsText] = useState('');
+  const [bedsTotal, setBedsTotal] = useState('');
+  const [bedsAvailable, setBedsAvailable] = useState('');
+  const [emergencyCapacity, setEmergencyCapacity] = useState('');
+  const [facilitySaving, setFacilitySaving] = useState(false);
+  const [facilitySaved, setFacilitySaved] = useState(false);
+
   useEffect(() => {
     if (!me || me.status !== 'active') return;
     if (me.role === 'pharmacy') {
@@ -128,7 +140,44 @@ export default function ProviderScreen() {
         .then((result) => setMyPrescriptions(result.prescriptions))
         .catch(() => {});
     }
+    if (me.role === 'hospital') {
+      fetchFacilityMe()
+        .then((result) => {
+          setFacility(result.facility);
+          if (result.facility) {
+            setFacilityType(result.facility.facilityType ?? 'hospital');
+            setDepartmentsText(result.facility.departments.join('\n'));
+            setBedsTotal(result.facility.bedsTotal === null ? '' : String(result.facility.bedsTotal));
+            setBedsAvailable(result.facility.bedsAvailable === null ? '' : String(result.facility.bedsAvailable));
+            setEmergencyCapacity(String(result.facility.emergencyCapacity || ''));
+          }
+        })
+        .catch(() => {});
+    }
   }, [me]);
+
+  const saveFacility = async () => {
+    if (facilitySaving) return;
+    setFacilitySaving(true);
+    setWorkspaceError('');
+    setFacilitySaved(false);
+    try {
+      const result = await saveFacilityProfile({
+        facilityType,
+        departments: departmentsText.split('\n').map((line) => line.trim()).filter(Boolean),
+        bedsTotal: bedsTotal.trim() === '' ? null : Number(bedsTotal),
+        bedsAvailable: bedsAvailable.trim() === '' ? null : Number(bedsAvailable),
+        emergencyCapacity: emergencyCapacity.trim() === '' ? 0 : Number(emergencyCapacity),
+      });
+      setFacility(result.facility);
+      setFacilitySaved(true);
+      setTimeout(() => setFacilitySaved(false), 3000);
+    } catch (err) {
+      workspaceFail(err);
+    } finally {
+      setFacilitySaving(false);
+    }
+  };
 
   const workspaceFail = (err: unknown) =>
     setWorkspaceError(err instanceof ApiError ? err.message : 'Action failed. Try again.');
@@ -390,6 +439,84 @@ export default function ProviderScreen() {
         </Card>
       ) : null}
 
+      {role === 'hospital' && status === 'active' ? (
+        <Card style={{ gap: 12 }}>
+          <Text style={styles.sectionLabel}>Facility management</Text>
+          <Text style={styles.hint}>
+            Departments and bed availability shown to patients searching for care
+            {facility?.updatedAt ? ` • last updated ${facility.updatedAt.slice(0, 10)}` : ''}.
+          </Text>
+          <View style={{ gap: 6 }}>
+            <Text style={styles.fieldLabel}>Facility type</Text>
+            <Row gap={8} style={{ flexWrap: 'wrap' }}>
+              {(['hospital', 'clinic', 'maternity', 'diagnostic'] as const).map((type) => (
+                <Chip
+                  key={type}
+                  label={type[0].toUpperCase() + type.slice(1)}
+                  active={facilityType === type}
+                  onPress={() => setFacilityType(type)}
+                />
+              ))}
+            </Row>
+          </View>
+          <View style={{ gap: 4 }}>
+            <Text style={styles.fieldLabel}>Departments — one per line</Text>
+            <TextInput
+              value={departmentsText}
+              onChangeText={setDepartmentsText}
+              placeholder={'General medicine\nMaternity\nPaediatrics\nLaboratory'}
+              multiline
+              style={[styles.input, { height: 96, textAlignVertical: 'top', paddingTop: 10 }]}
+            />
+          </View>
+          <View style={styles.fieldRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Total beds</Text>
+              <TextInput
+                value={bedsTotal}
+                onChangeText={setBedsTotal}
+                placeholder="e.g. 120"
+                keyboardType="number-pad"
+                style={styles.input}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Beds available</Text>
+              <TextInput
+                value={bedsAvailable}
+                onChangeText={setBedsAvailable}
+                placeholder="e.g. 34"
+                keyboardType="number-pad"
+                style={styles.input}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Emergency bays</Text>
+              <TextInput
+                value={emergencyCapacity}
+                onChangeText={setEmergencyCapacity}
+                placeholder="e.g. 8"
+                keyboardType="number-pad"
+                style={styles.input}
+              />
+            </View>
+          </View>
+          {facilitySaved ? (
+            <Row gap={6} style={{ alignItems: 'center' }}>
+              <Ionicons name="checkmark-circle" size={15} color={colors.primary} />
+              <Text style={styles.saved}>Facility details saved</Text>
+            </Row>
+          ) : null}
+          <Button
+            label={facilitySaving ? 'Saving…' : 'Save facility details'}
+            icon="business-outline"
+            variant="soft"
+            disabled={facilitySaving}
+            onPress={saveFacility}
+          />
+        </Card>
+      ) : null}
+
       {['laboratory', 'hospital'].includes(role) && status === 'active' ? (
         <Card style={{ gap: 10 }}>
           <Text style={styles.sectionLabel}>Laboratory orders</Text>
@@ -516,6 +643,7 @@ const styles = StyleSheet.create({
   },
   error: { fontSize: 12, fontWeight: '600', color: colors.emergencyDark },
   saved: { fontSize: 12, fontWeight: '700', color: colors.primary },
+  fieldRow: { flexDirection: 'row', gap: 10 },
   hint: { fontSize: 11, color: colors.inkSoft, lineHeight: 16 },
   emptyText: { fontSize: 12, color: colors.inkFaint, fontStyle: 'italic' },
   orderBox: {

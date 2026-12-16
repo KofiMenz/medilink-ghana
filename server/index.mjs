@@ -21,6 +21,9 @@ import {
   CONSENT_SCOPES,
   deleteUserAccount,
   exportUserData,
+  getFacilityProfile,
+  listFacilityProfiles,
+  upsertFacilityProfile,
   listConsents,
   setConsent,
   createLabOrder,
@@ -490,6 +493,25 @@ const server = createServer(async (req, res) => {
       const result = setConsent(user.id, String(body.scope ?? ''), body.granted === true);
       audit(user.id, 'consent.updated', `${result.scope} -> ${result.granted}`);
       send(res, 200, { consent: result });
+      return;
+    }
+
+    /* Facility management */
+    if (method === 'GET' && path === '/api/facility/me') {
+      send(res, 200, { facility: getFacilityProfile(user.id) });
+      return;
+    }
+
+    if (method === 'PUT' && path === '/api/facility/me') {
+      const body = await readJson(req);
+      const facility = upsertFacilityProfile(user, body);
+      audit(user.id, 'facility.updated', user.role);
+      send(res, 200, { facility });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/facilities') {
+      send(res, 200, { facilities: listFacilityProfiles() });
       return;
     }
 

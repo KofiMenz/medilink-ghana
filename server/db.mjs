@@ -195,6 +195,16 @@ db.exec(`
     PRIMARY KEY (user_id, scope)
   );
 
+  CREATE TABLE IF NOT EXISTS facility_profiles (
+    user_id TEXT PRIMARY KEY REFERENCES users(id),
+    facility_type TEXT,
+    departments TEXT NOT NULL DEFAULT '[]',
+    beds_total INTEGER,
+    beds_available INTEGER,
+    emergency_capacity INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_appointments_circle ON appointments (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_reminders_circle ON reminders (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_activity_circle ON activity (circle_id, at);
@@ -1440,4 +1450,96 @@ export function deleteUserAccount(userId) {
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+/* ---------- Facility management (hospitals & clinics) ---------- */
+
+export function getFacilityProfile(userId) {
+  const row = db.prepare('SELECT * FROM facility_profiles WHERE user_id = ?').get(userId);
+  if (!row) return null;
+  return {
+    facilityType: row.facility_type,
+    departments: JSON.parse(row.departments),
+    bedsTotal: row.beds_total,
+    bedsAvailable: row.beds_available,
+    emergencyCapacity: row.emergency_capacity,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function upsertFacilityProfile(user, input) {
+  if (user.role !== 'hospital' || user.status !== 'active') {
+    throw new RequestError('A verified hospital or clinic account is required', 403);
+  }
+  const facilityType =
+    typeof input.facilityType === 'string' && ['hospital', 'clinic', 'maternity', 'diagnostic'].includes(input.facilityType)
+      ? input.facilityType
+      : null;
+  const departments = Array.isArray(input.departments)
+    ? input.departments
+        .map((name) => String(name ?? '').trim().slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 40)
+    : [];
+  const bedsTotal = input.bedsTotal === null || input.bedsTotal === undefined || input.bedsTotal === ''
+    ? null
+    : Number(input.bedsTotal);
+  const bedsAvailable = input.bedsAvailable === null || input.bedsAvailable === undefined || input.bedsAvailable === ''
+    ? null
+    : Number(input.bedsAvailable);
+  for (const value of [bedsTotal, bedsAvailable]) {
+    if (value !== null && (!Number.isInteger(value) || value < 0 || value > 100000)) {
+      throw new RequestError('Bed counts must be whole numbers');
+    }
+  }
+  if (bedsTotal !== null && bedsAvailable !== null && bedsAvailable > bedsTotal) {
+    throw new RequestError('Available beds cannot exceed total beds');
+  }
+  const emergencyCapacity = Number.isInteger(Number(input.emergencyCapacity))
+    ? Math.max(0, Math.min(Number(input.emergencyCapacity), 10000))
+    : 0;
+  db.prepare(
+    `INSERT INTO facility_profiles (user_id, facility_type, departments, beds_total, beds_available, emergency_capacity, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       facility_type = excluded.facility_type,
+       departments = excluded.departments,
+       beds_total = excluded.beds_total,
+       beds_available = excluded.beds_available,
+       emergency_capacity = excluded.emergency_capacity,
+       updated_at = excluded.updated_at`,
+  ).run(
+    user.id,
+    facilityType,
+    JSON.stringify(departments),
+    bedsTotal,
+    bedsAvailable,
+    emergencyCapacity,
+    nowIso(),
+  );
+  return getFacilityProfile(user.id);
+}
+
+export function listFacilityProfiles() {
+  return db
+    .prepare(
+      `SELECT f.*, u.name AS facility_name, p.facility_name AS profile_name, p.city, p.specialization
+       FROM facility_profiles f
+       JOIN users u ON u.id = f.user_id
+       LEFT JOIN provider_profiles p ON p.user_id = f.user_id
+       WHERE u.status = 'active' AND u.role = 'hospital'
+       ORDER BY u.name`,
+    )
+    .all()
+    .map((row) => ({
+      userId: row.user_id,
+      name: row.profile_name ?? row.facility_name,
+      city: row.city,
+      facilityType: row.facility_type,
+      departments: JSON.parse(row.departments),
+      bedsTotal: row.beds_total,
+      bedsAvailable: row.beds_available,
+      emergencyCapacity: row.emergency_capacity,
+      updatedAt: row.updated_at,
+    }));
 }

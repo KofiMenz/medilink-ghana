@@ -437,3 +437,43 @@ export function exportAccountData(): Promise<{ data: unknown }> {
 export function deleteAccountRemote(): Promise<{ deleted: boolean }> {
   return authed('/account', 'DELETE', { confirm: 'DELETE' });
 }
+
+/* ---------- Facility management ---------- */
+
+export type FacilityProfile = {
+  facilityType: string | null;
+  departments: string[];
+  bedsTotal: number | null;
+  bedsAvailable: number | null;
+  emergencyCapacity: number;
+  updatedAt: string | null;
+};
+
+export function fetchFacilityMe(): Promise<{ facility: FacilityProfile | null }> {
+  return authed('/facility/me');
+}
+
+export function saveFacilityProfile(input: {
+  facilityType?: string | null;
+  departments?: string[];
+  bedsTotal?: number | null;
+  bedsAvailable?: number | null;
+  emergencyCapacity?: number;
+}): Promise<{ facility: FacilityProfile }> {
+  return authed('/facility/me', 'PUT', input);
+}
+
+export type FacilityListing = {
+  userId: string;
+  name: string;
+  city: string | null;
+  facilityType: string | null;
+  departments: string[];
+  bedsTotal: number | null;
+  bedsAvailable: number | null;
+  emergencyCapacity: number;
+};
+
+export function fetchFacilities(): Promise<{ facilities: FacilityListing[] }> {
+  return authed('/facilities');
+}
