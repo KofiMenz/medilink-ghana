@@ -46,7 +46,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "server": "node server/index.mjs"
+    "server": "node server/index.mjs",
+    "db:backup": "node server/backup.mjs"
   },
   "private": true
 }

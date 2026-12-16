@@ -48,3 +48,6 @@ example
 
 # local API database
 server/*.db*
+
+# database backups
+server/backups/

@@ -37,9 +37,8 @@ Restart=always
 SQLite with WAL mode. For production:
 
 - Place `MEDILINK_DB` on a persistent, backed-up volume.
-- Schedule backups: `sqlite3 medilink.db ".backup backup-$(date +%F).db"`
-  or simply copy the `.db` file while the server runs (WAL-safe with
-  `VACUUM INTO` preferred).
+- Schedule backups: `npm run db:backup` (writes a consistent snapshot via
+  `VACUUM INTO` to `server/backups/`). Copy the directory off-box daily.
 - The schema migrates in place on startup (columns are added when missing).
 
 ## HTTPS

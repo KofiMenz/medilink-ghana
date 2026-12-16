@@ -79,6 +79,7 @@
     <div id="flash"></div>
     <div class="tabs">
       <button data-tab="users" class="on">Users & verification</button>
+      <button data-tab="payments">Payments</button>
       <button data-tab="audit">Audit log</button>
     </div>
 
@@ -114,6 +115,15 @@
         <table>
           <thead><tr><th>Name</th><th>Phone</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody id="userRows"><tr><td colspan="5" class="mono">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-payments" class="hidden">
+      <div class="card" style="padding:0;overflow:hidden">
+        <table>
+          <thead><tr><th>Time (UTC)</th><th>User</th><th>Kind</th><th>Provider</th><th>Reference</th><th>Amount</th><th>Status</th></tr></thead>
+          <tbody id="paymentRows"><tr><td colspan="7" class="mono">Loading…</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -208,6 +218,21 @@ function userActions(u) {
   return btns.join(' ');
 }
 
+async function loadPayments() {
+  const data = await api('/admin/payments');
+  const rows = data.payments.map((p) => `
+    <tr>
+      <td class="mono">${esc(p.createdAt)}</td>
+      <td class="mono">${esc((p.userId || '').slice(0, 14))}</td>
+      <td>${esc(p.kind || '—')}</td>
+      <td>${esc(p.provider)}</td>
+      <td class="mono">${esc(p.reference)}</td>
+      <td><strong>${esc(p.currency)} ${esc(p.amount)}</strong></td>
+      <td><span class="pill pill-${esc(p.status === 'success' ? 'active' : p.status === 'pending' ? 'pending' : 'suspended')}">${esc(p.status)}</span></td>
+    </tr>`).join('');
+  $('paymentRows').innerHTML = rows || '<tr><td colspan="7" class="mono">No payments recorded yet.</td></tr>';
+}
+
 async function loadAudit() {
   const data = await api('/admin/audit?limit=300');
   $('auditRows').innerHTML = data.entries.map((e) => `
@@ -232,8 +257,11 @@ $('loginForm').addEventListener('submit', async (event) => {
 });
 
 $('logoutBtn').addEventListener('click', signOut);
+const tabLoaders = { users: loadUsers, payments: loadPayments, audit: loadAudit };
+
 $('refreshBtn').addEventListener('click', () => {
-  document.querySelector('.tabs button.on').dataset.tab === 'audit' ? loadAudit() : loadUsers();
+  const tab = document.querySelector('.tabs button.on').dataset.tab;
+  (tabLoaders[tab] || loadUsers)();
 });
 $('applyFilters').addEventListener('click', loadUsers);
 
@@ -241,9 +269,10 @@ document.querySelectorAll('.tabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tabs button').forEach((b) => b.classList.remove('on'));
     btn.classList.add('on');
-    $('tab-users').classList.toggle('hidden', btn.dataset.tab !== 'users');
-    $('tab-audit').classList.toggle('hidden', btn.dataset.tab !== 'audit');
-    if (btn.dataset.tab === 'audit') loadAudit();
+    ['users', 'payments', 'audit'].forEach((tab) => {
+      $(`tab-${tab}`).classList.toggle('hidden', btn.dataset.tab !== tab);
+    });
+    (tabLoaders[btn.dataset.tab] || loadUsers)();
   });
 });
 
