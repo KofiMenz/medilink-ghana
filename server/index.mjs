@@ -1,0 +1,204 @@
+import { Buffer } from 'node:buffer';
+import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
+
+import {
+  RequestError,
+  addMember,
+  addReminder,
+  bookAppointment,
+  cancelAppointment,
+  db,
+  getData,
+  login,
+  logout,
+  markTaken,
+  resetDemo,
+  setPermission,
+  toggleReminder,
+  userForToken,
+} from './db.mjs';
+
+const PORT = Number(process.env.PORT ?? 4000);
+const HOST = process.env.HOST ?? '0.0.0.0';
+const MAX_BODY = 256 * 1024;
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Max-Age': '86400',
+};
+
+function send(res, status, payload) {
+  const body = payload === undefined ? '' : JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    ...corsHeaders,
+  });
+  res.end(body);
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(new RequestError('Request body is too large', 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new RequestError('Request body must be valid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function tokenFrom(req) {
+  const header = String(req.headers.authorization ?? '');
+  return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+}
+
+const server = createServer(async (req, res) => {
+  const method = req.method ?? 'GET';
+  let path = '/';
+  try {
+    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    path = url.pathname.replace(/\/+$/, '') || '/';
+    const client = req.socket.remoteAddress ?? '-';
+    res.on('finish', () =>
+      console.log(`${new Date().toISOString()} ${client} ${method} ${path} ${res.statusCode}`),
+    );
+
+    if (method === 'OPTIONS') {
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
+
+    if (method === 'GET' && path === '/health') {
+      send(res, 200, { ok: true, service: 'medilink-api', time: new Date().toISOString() });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/auth/login') {
+      const body = await readJson(req);
+      const session = login(body.phone, body.pin);
+      send(res, 200, session);
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/auth/logout') {
+      logout(tokenFrom(req));
+      send(res, 204);
+      return;
+    }
+
+    const user = userForToken(tokenFrom(req));
+    if (!user) throw new RequestError('Sign in required', 401);
+    const circleId = user.circle_id;
+
+    if (method === 'GET' && path === '/api/bootstrap') {
+      send(res, 200, { data: getData(circleId) });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/me') {
+      send(res, 200, {
+        user: { id: user.id, name: user.name, phone: user.phone },
+        circleCode: getData(circleId).circleCode,
+      });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/appointments') {
+      const body = await readJson(req);
+      send(res, 201, bookAppointment(circleId, body));
+      return;
+    }
+
+    const cancelMatch = path.match(/^\/api\/appointments\/([^/]+)\/cancel$/);
+    if (method === 'PATCH' && cancelMatch) {
+      send(res, 200, { data: cancelAppointment(circleId, decodeURIComponent(cancelMatch[1])) });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/reminders') {
+      const body = await readJson(req);
+      send(res, 201, addReminder(circleId, body));
+      return;
+    }
+
+    const toggleMatch = path.match(/^\/api\/reminders\/([^/]+)\/toggle$/);
+    if (method === 'PATCH' && toggleMatch) {
+      send(res, 200, { data: toggleReminder(circleId, decodeURIComponent(toggleMatch[1])) });
+      return;
+    }
+
+    const takenMatch = path.match(/^\/api\/reminders\/([^/]+)\/taken$/);
+    if (method === 'POST' && takenMatch) {
+      send(res, 200, { data: markTaken(circleId, decodeURIComponent(takenMatch[1])) });
+      return;
+    }
+
+    const permissionMatch = path.match(/^\/api\/members\/([^/]+)\/permissions$/);
+    if (method === 'PATCH' && permissionMatch) {
+      const body = await readJson(req);
+      send(res, 200, {
+        data: setPermission(circleId, decodeURIComponent(permissionMatch[1]), body.key, body.value),
+      });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/members') {
+      const body = await readJson(req);
+      send(res, 201, addMember(circleId, body));
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/reset') {
+      send(res, 200, { data: resetDemo(circleId) });
+      return;
+    }
+
+    throw new RequestError('Route not found', 404);
+  } catch (error) {
+    const status = error instanceof RequestError ? error.status : 500;
+    if (status >= 500) console.error('[api]', error);
+    if (!res.headersSent) {
+      send(res, status, { error: status >= 500 ? 'Internal server error' : error.message });
+    }
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  const urls = new Set([`http://localhost:${PORT}`]);
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === 'IPv4' && !entry.internal) urls.add(`http://${entry.address}:${PORT}`);
+    }
+  }
+  console.log(`MEDILINK API listening on ${HOST}:${PORT}`);
+  for (const url of urls) console.log(`  ${url}`);
+  console.log('Demo login: 024 000 0001 / PIN 1234');
+});
+
+function shutdown() {
+  server.close(() => {
+    db.close();
+    process.exit(0);
+  });
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
