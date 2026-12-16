@@ -5,9 +5,10 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AuthScreen } from '@/components/auth-screen';
 import { IntroScreen } from '@/components/intro-screen';
 import { colors } from '@/constants/theme';
-import { AppProvider } from '@/store/app-store';
+import { AppProvider, useApp } from '@/store/app-store';
 
 const INTRO_KEY = 'medilink.introSeen.v1';
 
@@ -42,12 +43,20 @@ function LaunchGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function AuthGate({ children }: { children: React.ReactNode }) {
+  const { auth } = useApp();
+  if (auth.status === 'loading') return <View style={styles.boot} />;
+  if (auth.status === 'signedOut') return <AuthScreen />;
+  return <>{children}</>;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AppProvider>
         <LaunchGate>
-          <StatusBar style="dark" />
+          <AuthGate>
+            <StatusBar style="dark" />
           <Stack
             screenOptions={{
               headerShown: false,
@@ -65,6 +74,7 @@ export default function RootLayout() {
             <Stack.Screen name="maternal" />
             <Stack.Screen name="partners" />
           </Stack>
+          </AuthGate>
         </LaunchGate>
       </AppProvider>
     </SafeAreaProvider>

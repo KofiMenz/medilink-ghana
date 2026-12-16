@@ -93,10 +93,28 @@ db.exec(`
     PRIMARY KEY (circle_id, id)
   );
 
+  CREATE TABLE IF NOT EXISTS audit_log (
+    id TEXT PRIMARY KEY,
+    at TEXT NOT NULL,
+    user_id TEXT,
+    action TEXT NOT NULL,
+    detail TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_audit_log_at ON audit_log (at);
+
   CREATE INDEX IF NOT EXISTS idx_appointments_circle ON appointments (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_reminders_circle ON reminders (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_activity_circle ON activity (circle_id, at);
 `);
+
+const userColumns = db.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
+if (!userColumns.includes('role')) {
+  db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'patient'");
+}
+if (!userColumns.includes('status')) {
+  db.exec("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+}
 
 export class RequestError extends Error {
   constructor(message, status = 400) {
@@ -148,6 +166,19 @@ function checkPin(pin, stored) {
 }
 
 const normalizePhone = (phone) => String(phone ?? '').replace(/\D/g, '');
+
+export const USER_ROLES = ['patient', 'doctor', 'nurse', 'hospital', 'pharmacy', 'laboratory', 'admin'];
+const PROVIDER_ROLES = ['doctor', 'nurse', 'hospital', 'pharmacy', 'laboratory'];
+
+export function audit(userId, action, detail = '') {
+  db.prepare('INSERT INTO audit_log (id, at, user_id, action, detail) VALUES (?, ?, ?, ?, ?)').run(
+    makeId('log'),
+    nowIso(),
+    userId ?? null,
+    action,
+    String(detail).slice(0, 500),
+  );
+}
 
 function memberFromRow(row) {
   return {
@@ -325,13 +356,7 @@ if (circleCount.count === 0) {
   seedFamily('c1');
 }
 
-export function login(phone, pin) {
-  const normalized = normalizePhone(phone);
-  if (!normalized || !pin) throw new RequestError('Phone and PIN are required');
-  const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(normalized);
-  if (!user || !checkPin(String(pin), user.pin_hash)) {
-    throw new RequestError('Invalid phone or PIN', 401);
-  }
+function sessionFor(user) {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso());
   const token = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
@@ -340,9 +365,78 @@ export function login(phone, pin) {
   return {
     token,
     expiresAt,
-    user: { id: user.id, name: user.name, phone: user.phone },
+    user: {
+      id: user.id,
+      name: user.name,
+      phone: user.phone,
+      role: user.role ?? 'patient',
+      status: user.status ?? 'active',
+    },
     circleCode: circle.code,
   };
+}
+
+export function login(phone, pin) {
+  const normalized = normalizePhone(phone);
+  if (!normalized || !pin) throw new RequestError('Phone and PIN are required');
+  const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(normalized);
+  if (!user || !checkPin(String(pin), user.pin_hash)) {
+    audit(null, 'auth.login_failed', `phone=${normalized}`);
+    throw new RequestError('Invalid phone or PIN', 401);
+  }
+  if (user.status === 'suspended') throw new RequestError('This account has been suspended', 403);
+  audit(user.id, 'auth.login', `role=${user.role ?? 'patient'}`);
+  return sessionFor(user);
+}
+
+export function register(input) {
+  const name = String(input.name ?? '').trim();
+  if (name.length < 2 || name.length > 80) throw new RequestError('Enter your full name');
+  const normalized = normalizePhone(input.phone);
+  if (normalized.length < 9 || normalized.length > 15) {
+    throw new RequestError('Enter a valid Ghana phone number');
+  }
+  const pin = String(input.pin ?? '');
+  if (!/^\d{4,8}$/.test(pin)) throw new RequestError('PIN must be 4 to 8 digits');
+  const role = USER_ROLES.includes(input.role) ? input.role : 'patient';
+  if (db.prepare('SELECT 1 FROM users WHERE phone = ?').get(normalized)) {
+    throw new RequestError('An account already exists for this phone number', 409);
+  }
+
+  const circleId = makeId('c');
+  let code = '';
+  do {
+    code = makeCode();
+  } while (db.prepare('SELECT 1 FROM circles WHERE code = ?').get(code));
+
+  const status = PROVIDER_ROLES.includes(role) ? 'pending' : 'active';
+  const userId = makeId('u');
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('INSERT INTO circles (id, code) VALUES (?, ?)').run(circleId, code);
+    db.prepare('INSERT INTO users (id, name, phone, pin_hash, circle_id, role, status) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      userId,
+      name,
+      normalized,
+      hashPin(pin),
+      circleId,
+      role,
+      status,
+    );
+    db.prepare(
+      `INSERT INTO members (circle_id, id, name, relation, role, age, color, permissions, is_self, invite_code, position)
+       VALUES (?, 'self', ?, 'You', 'admin', NULL, ?, ?, 1, NULL, 10)`,
+    ).run(circleId, name, memberColors[0], JSON.stringify(allPermissions));
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  audit(userId, 'auth.register', `role=${role}`);
+  return sessionFor(user);
 }
 
 export function userForToken(token) {

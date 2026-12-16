@@ -48,10 +48,18 @@ export class ApiError extends Error {
   }
 }
 
+export type AuthUser = {
+  id: string;
+  name: string;
+  phone: string;
+  role: string;
+  status: string;
+};
+
 type Session = {
   token: string;
   expiresAt: string;
-  user: { id: string; name: string; phone: string };
+  user: AuthUser;
   circleCode: string;
 };
 
@@ -84,28 +92,70 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string):
   }
 }
 
-async function loginDemo(): Promise<string> {
-  const session = await request<Session>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify(DEMO_LOGIN),
-  });
+async function storeSession(session: Session): Promise<AuthUser> {
   cachedToken = session.token;
   await AsyncStorage.setItem(TOKEN_KEY, session.token).catch(() => {});
-  return session.token;
+  return session.user;
 }
 
-async function getToken(): Promise<string> {
-  if (cachedToken) return cachedToken;
-  const stored = await AsyncStorage.getItem(TOKEN_KEY).catch(() => null);
-  if (stored) {
-    cachedToken = stored;
-    return stored;
+export async function clearSession(): Promise<void> {
+  cachedToken = null;
+  await AsyncStorage.removeItem(TOKEN_KEY).catch(() => {});
+}
+
+export async function loginWithCredentials(phone: string, pin: string): Promise<AuthUser> {
+  const session = await request<Session>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ phone, pin }),
+  });
+  return storeSession(session);
+}
+
+export async function registerAccount(input: {
+  name: string;
+  phone: string;
+  pin: string;
+  role: string;
+}): Promise<AuthUser> {
+  const session = await request<Session>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return storeSession(session);
+}
+
+export function demoLogin(): Promise<AuthUser> {
+  return loginWithCredentials(DEMO_LOGIN.phone, DEMO_LOGIN.pin);
+}
+
+export async function restoreSession(): Promise<AuthUser | null> {
+  const token = cachedToken ?? (await AsyncStorage.getItem(TOKEN_KEY).catch(() => null));
+  if (!token) return null;
+  try {
+    const me = await request<{ user: AuthUser }>('/me', {}, token);
+    cachedToken = token;
+    return me.user;
+  } catch {
+    await clearSession();
+    return null;
   }
-  return loginDemo();
+}
+
+export async function logoutRemote(): Promise<void> {
+  const token = cachedToken;
+  if (token) await request('/auth/logout', { method: 'POST' }, token).catch(() => {});
+  await clearSession();
+}
+
+async function authToken(): Promise<string> {
+  const token = cachedToken ?? (await AsyncStorage.getItem(TOKEN_KEY).catch(() => null));
+  if (!token) throw new ApiError('Sign in required', 401);
+  cachedToken = token;
+  return token;
 }
 
 async function authed<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const token = await getToken();
+  const token = await authToken();
   const init: RequestInit = {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -113,12 +163,7 @@ async function authed<T>(path: string, method = 'GET', body?: unknown): Promise<
   try {
     return await request<T>(path, init, token);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      cachedToken = null;
-      await AsyncStorage.removeItem(TOKEN_KEY).catch(() => {});
-      const nextToken = await loginDemo();
-      return request<T>(path, init, nextToken);
-    }
+    if (error instanceof ApiError && error.status === 401) await clearSession();
     throw error;
   }
 }

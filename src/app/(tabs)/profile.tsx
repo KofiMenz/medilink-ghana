@@ -67,7 +67,7 @@ const familyItems: MenuItem[] = [
 ];
 
 export default function ProfileScreen() {
-  const { self, data, resetDemo, backend, apiUrl, retryBackend } = useApp();
+  const { self, data, resetDemo, backend, apiUrl, retryBackend, auth, signOut } = useApp();
   const [confirmReset, setConfirmReset] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -132,7 +132,9 @@ export default function ProfileScreen() {
           <View style={{ flex: 1, gap: 3 }}>
             <Text style={styles.name}>{self.name}</Text>
             <Text style={styles.profileMeta}>
-              {myHealth.age} years • {myHealth.sex} • {myHealth.bloodGroup}
+              {myHealth.age} years • {myHealth.sex} • {myHealth.bloodGroup} •{' '}
+              {auth.user?.role ?? 'patient'}
+              {auth.user?.status === 'pending' ? ' (pending verification)' : ''}
             </Text>
             <Row gap={6} style={{ marginTop: 2, flexWrap: 'wrap' }}>
               <Tag label="NHIS active" background={colors.primarySoft} color={colors.primary} icon="checkmark-circle" />
@@ -249,6 +251,13 @@ export default function ProfileScreen() {
             variant="ghost"
             size="sm"
             onPress={() => router.push('/intro' as never)}
+          />
+          <Button
+            label="Sign out"
+            icon="log-out-outline"
+            variant="danger"
+            size="sm"
+            onPress={() => void signOut()}
           />
         </Card>
       </View>

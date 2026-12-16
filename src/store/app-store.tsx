@@ -3,15 +3,22 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 
 import {
   API_URL,
+  ApiError,
   addMemberRemote,
   addReminderRemote,
   cancelAppointmentRemote,
   createAppointment,
+  demoLogin,
   fetchBootstrap,
+  loginWithCredentials,
+  logoutRemote,
   markTakenRemote,
+  registerAccount,
   resetRemote,
+  restoreSession,
   setPermissionRemote,
   toggleReminderRemote,
+  type AuthUser,
 } from '@/lib/api';
 import { isoIn, today } from '@/lib/date';
 
@@ -296,13 +303,25 @@ function seed(): AppData {
   };
 }
 
+export type BackendStatus = 'connecting' | 'online' | 'offline';
+
+export type AuthSession = {
+  status: 'loading' | 'signedOut' | 'signedIn';
+  user: AuthUser | null;
+};
+
 type AppContextValue = {
   hydrated: boolean;
+  auth: AuthSession;
   data: AppData;
   self: FamilyMember;
   backend: BackendStatus;
   apiUrl: string;
   retryBackend: () => void;
+  signIn: (phone: string, pin: string) => Promise<void>;
+  signUp: (input: { name: string; phone: string; pin: string; role: string }) => Promise<void>;
+  demoSignIn: () => Promise<void>;
+  signOut: () => Promise<void>;
   book: (input: BookInput) => Appointment;
   cancelAppointment: (id: string) => void;
   addReminder: (input: { medicine: string; dose: string; patientId: string; times: string[]; instruction: string }) => void;
@@ -312,8 +331,6 @@ type AppContextValue = {
   addMember: (input: { name: string; relation: string; age?: number; permissions: Permissions }) => FamilyMember;
   resetDemo: () => void;
 };
-
-export type BackendStatus = 'connecting' | 'online' | 'offline';
 
 const AppContext = createContext<AppContextValue | null>(null);
 
@@ -358,6 +375,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
   }, [data, hydrated]);
 
+  const [auth, setAuth] = useState<AuthSession>({ status: 'loading', user: null });
+
+  useEffect(() => {
+    let active = true;
+    restoreSession()
+      .then((user) => {
+        if (active) setAuth(user ? { status: 'signedIn', user } : { status: 'signedOut', user: null });
+      })
+      .catch(() => {
+        if (active) setAuth({ status: 'signedOut', user: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await logoutRemote().catch(() => {});
+    setAuth({ status: 'signedOut', user: null });
+    setData(seed());
+  }, []);
+
+  const signIn = useCallback(async (phone: string, pin: string) => {
+    const user = await loginWithCredentials(phone, pin);
+    setAuth({ status: 'signedIn', user });
+  }, []);
+
+  const signUp = useCallback(async (input: { name: string; phone: string; pin: string; role: string }) => {
+    const user = await registerAccount(input);
+    setAuth({ status: 'signedIn', user });
+  }, []);
+
+  const demoSignIn = useCallback(async () => {
+    const user = await demoLogin();
+    setAuth({ status: 'signedIn', user });
+  }, []);
+
   const [backend, setBackend] = useState<BackendStatus>('connecting');
   const queueRef = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -375,10 +429,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const serverData = await enqueue(fetchBootstrap);
       setData(serverData);
       setBackend('online');
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) void signOut();
       setBackend('offline');
     }
-  }, [enqueue]);
+  }, [enqueue, signOut]);
 
   const retryBackend = useCallback(() => {
     setBackend('connecting');
@@ -386,9 +441,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [sync]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || auth.status !== 'signedIn') return;
     queueMicrotask(() => void sync());
-  }, [hydrated, sync]);
+  }, [hydrated, auth.status, sync]);
 
   const pushRemote = useCallback(
     (task: () => Promise<AppData>) => {
@@ -397,9 +452,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setData(serverData);
           setBackend('online');
         })
-        .catch(() => setBackend('offline'));
+        .catch((error) => {
+          if (error instanceof ApiError && error.status === 401) void signOut();
+          setBackend('offline');
+        });
     },
-    [enqueue],
+    [enqueue, signOut],
   );
 
   const pushActivity = useCallback((current: AppData, text: string, memberId = 'self'): AppData => {
@@ -572,11 +630,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AppContextValue>(
     () => ({
       hydrated,
+      auth,
       data,
       self,
       backend,
       apiUrl: API_URL,
       retryBackend,
+      signIn,
+      signUp,
+      demoSignIn,
+      signOut,
       book,
       cancelAppointment,
       addReminder,
@@ -588,10 +651,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       hydrated,
+      auth,
       data,
       self,
       backend,
       retryBackend,
+      signIn,
+      signUp,
+      demoSignIn,
+      signOut,
       book,
       cancelAppointment,
       addReminder,

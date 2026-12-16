@@ -6,6 +6,7 @@ import {
   RequestError,
   addMember,
   addReminder,
+  audit,
   bookAppointment,
   cancelAppointment,
   db,
@@ -13,6 +14,7 @@ import {
   login,
   logout,
   markTaken,
+  register,
   resetDemo,
   setPermission,
   toggleReminder,
@@ -91,6 +93,12 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    if (method === 'POST' && path === '/api/auth/register') {
+      const body = await readJson(req);
+      send(res, 201, register(body));
+      return;
+    }
+
     if (method === 'POST' && path === '/api/auth/login') {
       const body = await readJson(req);
       const session = login(body.phone, body.pin);
@@ -99,7 +107,10 @@ const server = createServer(async (req, res) => {
     }
 
     if (method === 'POST' && path === '/api/auth/logout') {
-      logout(tokenFrom(req));
+      const token = tokenFrom(req);
+      const owner = userForToken(token);
+      logout(token);
+      if (owner) audit(owner.id, 'auth.logout');
       send(res, 204);
       return;
     }
@@ -115,7 +126,13 @@ const server = createServer(async (req, res) => {
 
     if (method === 'GET' && path === '/api/me') {
       send(res, 200, {
-        user: { id: user.id, name: user.name, phone: user.phone },
+        user: {
+          id: user.id,
+          name: user.name,
+          phone: user.phone,
+          role: user.role ?? 'patient',
+          status: user.status ?? 'active',
+        },
         circleCode: getData(circleId).circleCode,
       });
       return;
@@ -123,19 +140,25 @@ const server = createServer(async (req, res) => {
 
     if (method === 'POST' && path === '/api/appointments') {
       const body = await readJson(req);
-      send(res, 201, bookAppointment(circleId, body));
+      const result = bookAppointment(circleId, body);
+      audit(user.id, 'appointment.booked', `${result.appointment.ref} ${result.appointment.detail}`);
+      send(res, 201, result);
       return;
     }
 
     const cancelMatch = path.match(/^\/api\/appointments\/([^/]+)\/cancel$/);
     if (method === 'PATCH' && cancelMatch) {
-      send(res, 200, { data: cancelAppointment(circleId, decodeURIComponent(cancelMatch[1])) });
+      const data = cancelAppointment(circleId, decodeURIComponent(cancelMatch[1]));
+      audit(user.id, 'appointment.cancelled', decodeURIComponent(cancelMatch[1]));
+      send(res, 200, { data });
       return;
     }
 
     if (method === 'POST' && path === '/api/reminders') {
       const body = await readJson(req);
-      send(res, 201, addReminder(circleId, body));
+      const result = addReminder(circleId, body);
+      audit(user.id, 'reminder.added', result.reminder.medicine);
+      send(res, 201, result);
       return;
     }
 
@@ -162,7 +185,9 @@ const server = createServer(async (req, res) => {
 
     if (method === 'POST' && path === '/api/members') {
       const body = await readJson(req);
-      send(res, 201, addMember(circleId, body));
+      const result = addMember(circleId, body);
+      audit(user.id, 'member.added', result.member.name);
+      send(res, 201, result);
       return;
     }
 

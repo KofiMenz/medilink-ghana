@@ -1,56 +1,67 @@
-# Welcome to your Expo app 👋
+# MEDILINK GHANA
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Digital health platform for Ghana — connecting patients, families, doctors,
+hospitals, pharmacies and laboratories. Built by MindsEYE Cr8tive Ltd, Accra.
 
-## Get started
+## Stack
 
-1. Install dependencies
+- **Mobile app** — Expo SDK 58, React Native 0.88, React 19, TypeScript,
+  Expo Router (file-based routes in `src/app/`).
+- **API** — dependency-free Node.js HTTP server (`server/index.mjs`) with
+  SQLite persistence via `node:sqlite` (`server/db.mjs`).
 
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Getting started
 
 ```bash
-npm run reset-project
+npm install
+
+# 1. Start the API (terminal 1)
+npm run server        # listens on http://localhost:4000
+
+# 2. Start the app (terminal 2)
+npx expo start
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Scan the QR code with Expo Go, or press `a` / `i` for an emulator/simulator.
+On a physical device, set `EXPO_PUBLIC_API_URL` in `.env.local` to your
+computer's LAN IP (e.g. `http://192.168.1.20:4000`) — see `.env.example`.
 
-### Other setup steps
+### Accounts
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+- **Create account** — the sign-in screen supports registration with a role
+  (patient, doctor, nurse, hospital, pharmacy, laboratory). Provider roles
+  are created with `status: pending` until verified by an administrator.
+- **Demo account** — phone `024 000 0001`, PIN `1234` (see
+  `EXPO_PUBLIC_DEMO_PHONE` / `EXPO_PUBLIC_DEMO_PIN`).
 
-## Learn more
+## Project layout
 
-To learn more about developing your project with Expo, look at the following resources:
+```
+src/app/            Expo Router screens (every file is a route)
+src/components/     Shared UI components
+src/data/           Static Ghana provider & health-content catalogues
+src/lib/            API client
+src/store/          App state (local-first store + API sync)
+src/constants/      Theme tokens
+server/             Node API + SQLite database
+previews/           UI preview screenshots
+```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Checks
 
-## Join the community
+```bash
+npx tsc --noEmit     # typecheck
+npx expo lint        # lint
+npm run server       # API on :4000 (GET /health for a smoke test)
+```
 
-Join our community of developers creating universal apps.
+## Roadmap
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Provider dashboards, laboratory/pharmacy workflows, payments (Paystack,
+Hubtel, MTN MoMo), NHIS & Ghana Card verification, notifications, admin
+dashboard, and EAS production builds. Integrations are documented but not
+claimed operational until credentials and tests are in place.
+
+## License
+
+Proprietary — © MindsEYE Cr8tive Ltd.
