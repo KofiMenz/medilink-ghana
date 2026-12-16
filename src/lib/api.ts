@@ -228,6 +228,11 @@ export function addMemberRemote(input: {
   return authed<{ member: FamilyMember; data: AppData }>('/members', 'POST', input);
 }
 
+export async function joinCircleRemote(code: string): Promise<AppData> {
+  const result = await authed<{ data: AppData }>('/circles/join', 'POST', { code });
+  return result.data;
+}
+
 export async function resetRemote(): Promise<AppData> {
   const result = await authed<{ data: AppData }>('/reset', 'POST');
   return result.data;

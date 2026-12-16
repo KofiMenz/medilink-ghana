@@ -16,6 +16,7 @@ import {
   cancelAppointment,
   db,
   getData,
+  joinCircle,
   cancelLabOrder,
   cancelPrescription,
   CONSENT_SCOPES,
@@ -116,6 +117,22 @@ function tokenFrom(req) {
   return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
 }
 
+const AUTH_WINDOW_MS = 10 * 60 * 1000;
+const AUTH_MAX_ATTEMPTS = 10;
+const authAttempts = new Map();
+
+function authRateLimit(key) {
+  const now = Date.now();
+  const hits = (authAttempts.get(key) ?? []).filter((t) => now - t < AUTH_WINDOW_MS);
+  if (hits.length >= AUTH_MAX_ATTEMPTS) {
+    authAttempts.set(key, hits);
+    throw new RequestError('Too many attempts — please wait a few minutes and try again', 429);
+  }
+  hits.push(now);
+  authAttempts.set(key, hits);
+  if (authAttempts.size > 10000) authAttempts.clear();
+}
+
 function readRaw(req, maxBytes = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -189,12 +206,14 @@ const server = createServer(async (req, res) => {
 
     if (method === 'POST' && path === '/api/auth/register') {
       const body = await readJson(req);
+      authRateLimit(`register:${client}`);
       send(res, 201, register(body));
       return;
     }
 
     if (method === 'POST' && path === '/api/auth/login') {
       const body = await readJson(req);
+      authRateLimit(`login:${client}:${String(body.phone ?? '').trim()}`);
       const session = login(body.phone, body.pin);
       send(res, 200, session);
       return;
@@ -274,6 +293,12 @@ const server = createServer(async (req, res) => {
       send(res, 200, {
         data: setPermission(circleId, decodeURIComponent(permissionMatch[1]), body.key, body.value),
       });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/circles/join') {
+      const body = await readJson(req);
+      send(res, 200, { data: joinCircle(user, body) });
       return;
     }
 

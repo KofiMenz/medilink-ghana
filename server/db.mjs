@@ -953,6 +953,22 @@ export function addMember(circleId, input) {
   return { member, data: getData(circleId) };
 }
 
+export function joinCircle(user, input) {
+  const code = String(input.code ?? '').trim().toUpperCase();
+  if (!/^MEDI-[A-Z0-9]{4}$/.test(code)) throw new RequestError('Enter a valid invite code');
+  const circle = db.prepare('SELECT id FROM circles WHERE code = ?').get(code);
+  if (!circle) throw new RequestError('Invite code not found', 404);
+  if (circle.id === user.circle_id) throw new RequestError('You are already in this circle');
+  const memberCount = db.prepare('SELECT COUNT(*) AS n FROM members WHERE circle_id = ?').get(user.circle_id).n;
+  if (memberCount > 1) {
+    throw new RequestError('This account already looks after other members — it cannot join another circle', 409);
+  }
+  db.prepare('UPDATE users SET circle_id = ? WHERE id = ?').run(circle.id, user.id);
+  addActivity(circle.id, `${user.name} joined the Family Circle`);
+  audit(user.id, 'family.joined', `circle=${circle.id}`);
+  return getData(circle.id);
+}
+
 export function resetDemo(circleId) {
   db.prepare('DELETE FROM activity WHERE circle_id = ?').run(circleId);
   db.prepare('DELETE FROM reminders WHERE circle_id = ?').run(circleId);

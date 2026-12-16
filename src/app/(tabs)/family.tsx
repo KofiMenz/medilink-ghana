@@ -2,12 +2,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Screen } from '@/components/screen';
-import { Avatar, Card, IconBadge, Row, SectionTitle, Tag } from '@/components/ui';
+import { Avatar, Button, Card, IconBadge, Row, SectionTitle, Tag } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import { timeAgo } from '@/lib/date';
+import { ApiError } from '@/lib/api';
 import { memberById, roleLabel, useApp } from '@/store/app-store';
 
 const permissionLabels = {
@@ -17,8 +18,29 @@ const permissionLabels = {
 } as const;
 
 export default function FamilyScreen() {
-  const { data } = useApp();
+  const { data, joinCircle } = useApp();
   const [notice, setNotice] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinError, setJoinError] = useState('');
+  const [joinDone, setJoinDone] = useState('');
+
+  const submitJoin = async () => {
+    const code = joinCode.trim().toUpperCase();
+    if (!code || joinBusy) return;
+    setJoinBusy(true);
+    setJoinError('');
+    setJoinDone('');
+    try {
+      await joinCircle(code);
+      setJoinDone(`Joined circle ${code}`);
+      setJoinCode('');
+    } catch (error) {
+      setJoinError(error instanceof ApiError ? error.message : 'Could not join — check your connection');
+    } finally {
+      setJoinBusy(false);
+    }
+  };
 
   const shareInvite = async () => {
     const message = `Join my Family Health Circle on MEDILINK GHANA. Invite code: ${data.circleCode}`;
@@ -124,6 +146,38 @@ export default function FamilyScreen() {
           </Pressable>
         </View>
       </LinearGradient>
+
+      <Card style={{ gap: 9 }}>
+        <Text style={styles.joinTitle}>Have an invite code?</Text>
+        <Text style={styles.joinBody}>
+          Enter a family invite code to join that circle. This moves your account into their shared care space —
+          only do this if the circle is empty or just yours.
+        </Text>
+        <TextInput
+          value={joinCode}
+          onChangeText={(text) => setJoinCode(text.toUpperCase())}
+          placeholder="MEDI-XXXX"
+          placeholderTextColor={colors.inkFaint}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          maxLength={9}
+          style={styles.joinInput}
+        />
+        {joinError ? <Text style={styles.joinError}>{joinError}</Text> : null}
+        {joinDone ? (
+          <Row gap={6} style={{ alignItems: 'center' }}>
+            <Ionicons name="checkmark-circle" size={15} color={colors.primary} />
+            <Text style={styles.joinDone}>{joinDone}</Text>
+          </Row>
+        ) : null}
+        <Button
+          label={joinBusy ? 'Joining…' : 'Join circle'}
+          icon="enter-outline"
+          variant="soft"
+          disabled={joinBusy || joinCode.trim().length < 4}
+          onPress={submitJoin}
+        />
+      </Card>
 
       <View style={{ gap: 10 }}>
         <SectionTitle
@@ -356,4 +410,20 @@ const styles = StyleSheet.create({
   },
   coordTitle: { fontSize: 12.5, fontWeight: '800', color: colors.ink },
   coordBody: { fontSize: 10.5, color: colors.inkSoft, lineHeight: 14.5 },
+  joinTitle: { fontSize: 13.5, fontWeight: '800', color: colors.ink },
+  joinBody: { fontSize: 11.5, color: colors.inkSoft, lineHeight: 16.5 },
+  joinInput: {
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: 13,
+    height: 44,
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: 1.5,
+  },
+  joinError: { fontSize: 11.5, fontWeight: '600', color: colors.emergencyDark },
+  joinDone: { fontSize: 11.5, fontWeight: '700', color: colors.primary },
 });

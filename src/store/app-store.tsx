@@ -10,6 +10,7 @@ import {
   createAppointment,
   demoLogin,
   fetchBootstrap,
+  joinCircleRemote,
   loginWithCredentials,
   logoutRemote,
   markTakenRemote,
@@ -330,6 +331,7 @@ type AppContextValue = {
   markTaken: (id: string) => void;
   setPermission: (memberId: string, key: PermissionKey, value: boolean) => void;
   addMember: (input: { name: string; relation: string; age?: number; permissions: Permissions }) => FamilyMember;
+  joinCircle: (code: string) => Promise<void>;
   resetDemo: () => void;
 };
 
@@ -645,6 +647,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [pushActivity, pushRemote],
   );
 
+  const joinCircle = useCallback(
+    async (code: string) => {
+      const next = await enqueue(() => joinCircleRemote(code));
+      setData(next);
+      setBackend('online');
+    },
+    [enqueue],
+  );
+
   const resetDemo = useCallback(() => {
     setData(seed());
     pushRemote(resetRemote);
@@ -670,6 +681,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       markTaken,
       setPermission,
       addMember,
+      joinCircle,
       resetDemo,
     }),
     [
@@ -690,6 +702,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       markTaken,
       setPermission,
       addMember,
+      joinCircle,
       resetDemo,
     ],
   );
