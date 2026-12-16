@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Screen } from '@/components/screen';
 import { Avatar, Button, Card, EmptyState, IconBadge, Row, SearchField, Segmented, Tag } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import { doctors, hospitals, labTests, pharmacies } from '@/data/care';
+import { fetchFacilities, type FacilityListing } from '@/lib/api';
 
 type CareTab = 'hospitals' | 'doctors' | 'pharmacies' | 'labs';
 
@@ -25,8 +26,26 @@ export default function CareScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const tab = resolveTab(params.tab);
   const [query, setQuery] = useState('');
+  const [liveFacilities, setLiveFacilities] = useState<FacilityListing[]>([]);
+
+  useEffect(() => {
+    fetchFacilities()
+      .then((result) => setLiveFacilities(result.facilities))
+      .catch(() => {});
+  }, []);
 
   const q = query.trim().toLowerCase();
+
+  const filteredLiveFacilities = useMemo(
+    () =>
+      liveFacilities.filter((facility) =>
+        [facility.name, facility.city ?? '', facility.facilityType ?? '', ...facility.departments]
+          .join(' ')
+          .toLowerCase()
+          .includes(q),
+      ),
+    [liveFacilities, q],
+  );
 
   const filteredHospitals = useMemo(
     () =>
@@ -93,11 +112,57 @@ export default function CareScreen() {
 
       {tab === 'hospitals' ? (
         <View style={{ gap: 11 }}>
+          {filteredLiveFacilities.length > 0 ? (
+            <View style={{ gap: 9 }}>
+              <View style={styles.listHead}>
+                <Text style={styles.listTitle}>Verified facilities</Text>
+                <Text style={styles.listHint}>Registered on MediLink</Text>
+              </View>
+              {filteredLiveFacilities.map((facility) => (
+                <Card key={facility.userId} style={{ gap: 9 }}>
+                  <Row gap={11}>
+                    <IconBadge name="business" color={colors.primary} background={colors.primarySoft} size={44} />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.cardTitle} numberOfLines={1}>
+                        {facility.name}
+                      </Text>
+                      <Text style={styles.cardMeta} numberOfLines={1}>
+                        {(facility.facilityType ?? 'Facility') + (facility.city ? ` • ${facility.city}` : '')}
+                      </Text>
+                      <Row gap={6} style={{ marginTop: 3, flexWrap: 'wrap' }}>
+                        {facility.bedsAvailable !== null && facility.bedsTotal !== null ? (
+                          <Tag
+                            label={`${facility.bedsAvailable} of ${facility.bedsTotal} beds free`}
+                            background={colors.primarySoft}
+                            color={colors.primary}
+                            icon="bed-outline"
+                          />
+                        ) : null}
+                        {facility.emergencyCapacity > 0 ? (
+                          <Tag label={`${facility.emergencyCapacity} emergency`} icon="alert-circle-outline" />
+                        ) : null}
+                      </Row>
+                    </View>
+                  </Row>
+                  {facility.departments.length > 0 ? (
+                    <Row gap={6} style={{ flexWrap: 'wrap' }}>
+                      {facility.departments.slice(0, 4).map((dept) => (
+                        <Tag key={dept} label={dept} />
+                      ))}
+                      {facility.departments.length > 4 ? (
+                        <Tag label={`+${facility.departments.length - 4} more`} />
+                      ) : null}
+                    </Row>
+                  ) : null}
+                </Card>
+              ))}
+            </View>
+          ) : null}
           <View style={styles.listHead}>
             <Text style={styles.listTitle}>
               {filteredHospitals.length} hospital{filteredHospitals.length === 1 ? '' : 's'} & clinics
             </Text>
-            <Text style={styles.listHint}>Nearest first</Text>
+            <Text style={styles.listHint}>Directory listing</Text>
           </View>
           {filteredHospitals.length === 0 ? (
             <EmptyState icon="business-outline" title="No matches" body="Try a different name, area or service." />
@@ -317,7 +382,7 @@ export default function CareScreen() {
       ) : null}
 
       <Text style={styles.footerNote}>
-        Prototype directory • sample facilities, fees and wait times
+        Verified facilities are live accounts • directory entries are sample listings
       </Text>
     </Screen>
   );
