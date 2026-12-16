@@ -80,8 +80,8 @@ provider dashboards, and App Store/Play submission. See
 `docs/integrations.md` for integration requirements — nothing external is
 claimed operational without credentials and tests.
 
-Docs: `docs/integrations.md`, `docs/legal.md`, `docs/deployment.md`,
-`docs/build-release.md`.
+Docs: `docs/api.md`, `docs/integrations.md`, `docs/legal.md`,
+`docs/deployment.md`, `docs/build-release.md`.
 
 ## License
 
