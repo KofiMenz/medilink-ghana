@@ -1844,3 +1844,27 @@ export function deleteReading(circleId, id) {
   db.prepare('DELETE FROM health_readings WHERE circle_id = ? AND id = ?').run(circleId, id);
   return getData(circleId);
 }
+
+/* ---------- Verified clinicians directory ---------- */
+
+export function listVerifiedClinicians() {
+  return db
+    .prepare(
+      `SELECT u.id, u.name, u.role, p.facility_name, p.specialization, p.license_number, p.city, p.bio
+       FROM users u
+       JOIN provider_profiles p ON p.user_id = u.id
+       WHERE u.role IN ('doctor', 'nurse') AND u.status = 'active'
+       ORDER BY u.role, u.name`,
+    )
+    .all()
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      role: row.role,
+      facilityName: row.facility_name,
+      specialization: row.specialization,
+      city: row.city,
+      bio: row.bio,
+      licenseVerified: Boolean(row.license_number),
+    }));
+}

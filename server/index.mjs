@@ -28,6 +28,7 @@ import {
   upsertFacilityProfile,
   listConsents,
   setConsent,
+  listVerifiedClinicians,
   listMedications,
   getPharmacyStock,
   setPharmacyStock,
@@ -484,6 +485,11 @@ const server = createServer(async (req, res) => {
       const stock = setPharmacyStock(user, body.items);
       audit(user.id, 'pharmacy.stock_updated', `${stock.length} items`);
       send(res, 200, { stock });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/clinicians') {
+      send(res, 200, { clinicians: listVerifiedClinicians() });
       return;
     }
 

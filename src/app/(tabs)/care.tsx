@@ -7,7 +7,14 @@ import { Screen } from '@/components/screen';
 import { Avatar, Button, Card, EmptyState, IconBadge, Row, SearchField, Segmented, Tag } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import { doctors, hospitals, labTests, pharmacies } from '@/data/care';
-import { fetchFacilities, fetchVerifiedPharmacies, type FacilityListing, type VerifiedPharmacy } from '@/lib/api';
+import {
+  fetchFacilities,
+  fetchVerifiedClinicians,
+  fetchVerifiedPharmacies,
+  type FacilityListing,
+  type VerifiedClinician,
+  type VerifiedPharmacy,
+} from '@/lib/api';
 
 type CareTab = 'hospitals' | 'doctors' | 'pharmacies' | 'labs';
 
@@ -28,6 +35,7 @@ export default function CareScreen() {
   const [query, setQuery] = useState('');
   const [liveFacilities, setLiveFacilities] = useState<FacilityListing[]>([]);
   const [livePharmacies, setLivePharmacies] = useState<VerifiedPharmacy[]>([]);
+  const [liveClinicians, setLiveClinicians] = useState<VerifiedClinician[]>([]);
 
   useEffect(() => {
     fetchFacilities()
@@ -35,6 +43,9 @@ export default function CareScreen() {
       .catch(() => {});
     fetchVerifiedPharmacies()
       .then((result) => setLivePharmacies(result.pharmacies))
+      .catch(() => {});
+    fetchVerifiedClinicians()
+      .then((result) => setLiveClinicians(result.clinicians))
       .catch(() => {});
   }, []);
 
@@ -57,6 +68,17 @@ export default function CareScreen() {
         [pharmacy.name, pharmacy.city ?? ''].join(' ').toLowerCase().includes(q),
       ),
     [livePharmacies, q],
+  );
+
+  const filteredLiveClinicians = useMemo(
+    () =>
+      liveClinicians.filter((clinician) =>
+        [clinician.name, clinician.specialization ?? '', clinician.facilityName ?? '', clinician.city ?? '', clinician.role]
+          .join(' ')
+          .toLowerCase()
+          .includes(q),
+      ),
+    [liveClinicians, q],
   );
 
   const filteredHospitals = useMemo(
@@ -225,9 +247,44 @@ export default function CareScreen() {
 
       {tab === 'doctors' ? (
         <View style={{ gap: 11 }}>
+          {filteredLiveClinicians.length > 0 ? (
+            <View style={{ gap: 9 }}>
+              <View style={styles.listHead}>
+                <Text style={styles.listTitle}>Verified clinicians</Text>
+                <Text style={styles.listHint}>Registered on MediLink</Text>
+              </View>
+              {filteredLiveClinicians.map((clinician) => (
+                <Card key={clinician.id} style={{ gap: 8 }}>
+                  <Row gap={11}>
+                    <Avatar name={clinician.name} color={colors.primary} size={44} />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Row gap={6}>
+                        <Text style={styles.cardTitle} numberOfLines={1}>
+                          {clinician.name}
+                        </Text>
+                        {clinician.licenseVerified ? (
+                          <Tag label="Verified" background={colors.primarySoft} color={colors.primary} icon="checkmark-circle" />
+                        ) : null}
+                      </Row>
+                      <Text style={styles.cardMeta} numberOfLines={1}>
+                        {[clinician.specialization ?? clinician.role, clinician.facilityName, clinician.city]
+                          .filter(Boolean)
+                          .join(' • ')}
+                      </Text>
+                    </View>
+                  </Row>
+                  {clinician.bio ? (
+                    <Text style={styles.clinicianBio} numberOfLines={2}>
+                      {clinician.bio}
+                    </Text>
+                  ) : null}
+                </Card>
+              ))}
+            </View>
+          ) : null}
           <View style={styles.listHead}>
             <Text style={styles.listTitle}>{filteredDoctors.length} clinicians available</Text>
-            <Text style={styles.listHint}>Virtual & in person</Text>
+            <Text style={styles.listHint}>Directory listing</Text>
           </View>
           {filteredDoctors.length === 0 ? (
             <EmptyState icon="medkit-outline" title="No matches" body="Try a specialty, city or language." />
@@ -472,6 +529,7 @@ const styles = StyleSheet.create({
   cardMeta: { fontSize: 11.5, color: colors.inkSoft },
   rating: { fontSize: 11.5, fontWeight: '700', color: colors.ink },
   ratingCount: { fontSize: 10.5, color: colors.inkFaint },
+  clinicianBio: { fontSize: 11, color: colors.inkSoft, lineHeight: 15.5 },
   onlineDot: {
     width: 7,
     height: 7,

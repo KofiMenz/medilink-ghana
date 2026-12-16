@@ -555,3 +555,20 @@ export async function deleteReadingRemote(id: string): Promise<AppData> {
   const result = await authed<{ data: AppData }>(`/readings/${encodeURIComponent(id)}`, 'DELETE');
   return result.data;
 }
+
+/* ---------- Verified clinicians ---------- */
+
+export type VerifiedClinician = {
+  id: string;
+  name: string;
+  role: 'doctor' | 'nurse';
+  facilityName: string | null;
+  specialization: string | null;
+  city: string | null;
+  bio: string | null;
+  licenseVerified: boolean;
+};
+
+export function fetchVerifiedClinicians(): Promise<{ clinicians: VerifiedClinician[] }> {
+  return authed('/clinicians');
+}
