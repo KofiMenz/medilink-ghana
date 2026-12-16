@@ -482,3 +482,57 @@ export type FacilityListing = {
 export function fetchFacilities(): Promise<{ facilities: FacilityListing[] }> {
   return authed('/facilities');
 }
+
+/* ---------- Medication catalogue & pharmacy stock ---------- */
+
+export type Medication = {
+  id: string;
+  name: string;
+  strength: string | null;
+  form: string | null;
+  category: string;
+  description: string | null;
+  basePrice: number | null;
+};
+
+export type StockItem = {
+  medicationId: string;
+  name: string;
+  strength: string | null;
+  form: string | null;
+  category: string;
+  quantity: number;
+  price: number | null;
+  updatedAt: string;
+};
+
+export function fetchMedications(): Promise<{ medications: Medication[] }> {
+  return authed('/medications');
+}
+
+export function fetchPharmacyStock(): Promise<{ stock: StockItem[] }> {
+  return authed('/pharmacy/stock');
+}
+
+export function savePharmacyStock(
+  items: { medicationId: string; quantity: number; price: number | null }[],
+): Promise<{ stock: StockItem[] }> {
+  return authed('/pharmacy/stock', 'PUT', { items });
+}
+
+export type VerifiedPharmacy = {
+  id: string;
+  name: string;
+  city: string | null;
+  stockCount: number;
+};
+
+export function fetchVerifiedPharmacies(): Promise<{ pharmacies: VerifiedPharmacy[] }> {
+  return authed('/pharmacies');
+}
+
+export function fetchPublicPharmacyStock(
+  pharmacyId: string,
+): Promise<{ pharmacy: VerifiedPharmacy | null; items: StockItem[] }> {
+  return authed(`/pharmacies/${encodeURIComponent(pharmacyId)}/stock`);
+}

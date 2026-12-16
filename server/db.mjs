@@ -205,6 +205,25 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS medications (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    strength TEXT,
+    form TEXT,
+    category TEXT NOT NULL,
+    description TEXT,
+    base_price REAL
+  );
+
+  CREATE TABLE IF NOT EXISTS pharmacy_stock (
+    pharmacy_id TEXT NOT NULL REFERENCES users(id),
+    medication_id TEXT NOT NULL REFERENCES medications(id),
+    quantity INTEGER NOT NULL DEFAULT 0,
+    price REAL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (pharmacy_id, medication_id)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_appointments_circle ON appointments (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_reminders_circle ON reminders (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_activity_circle ON activity (circle_id, at);
@@ -613,6 +632,44 @@ if (labTestCount.count === 0) {
     ['COVID-PCR', 'COVID-19 PCR', 'Microbiology', 'Nasopharyngeal swab', 250, '24 hours'],
   ];
   for (const row of catalogue) insertTest.run(...row);
+}
+
+const medicationCount = db.prepare('SELECT COUNT(*) AS count FROM medications').get();
+if (medicationCount.count === 0) {
+  const insertMed = db.prepare(
+    'INSERT INTO medications (id, name, strength, form, category, description, base_price) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  );
+  const catalogue = [
+    ['med-paracetamol', 'Paracetamol', '500mg', 'Tablets', 'Pain & fever', 'For mild to moderate pain and fever', 8],
+    ['med-ibuprofen', 'Ibuprofen', '400mg', 'Tablets', 'Pain & fever', 'Anti-inflammatory pain relief', 12],
+    ['med-amoxicillin', 'Amoxicillin', '500mg', 'Capsules', 'Antibiotics', 'Broad-spectrum antibiotic — finish the course', 25],
+    ['med-amox-clav', 'Amoxicillin + Clavulanate', '625mg', 'Tablets', 'Antibiotics', 'For resistant infections', 45],
+    ['med-azithromycin', 'Azithromycin', '500mg', 'Tablets', 'Antibiotics', 'For respiratory and some other infections', 60],
+    ['med-cipro', 'Ciprofloxacin', '500mg', 'Tablets', 'Antibiotics', 'For certain bacterial infections', 55],
+    ['med-metronidazole', 'Metronidazole', '400mg', 'Tablets', 'Antibiotics', 'For anaerobic and protozoal infections', 20],
+    ['med-ors', 'Oral rehydration salts', 'sachet', 'Powder', 'Rehydration', 'For diarrhoea and dehydration', 5],
+    ['med-zinc', 'Zinc sulfate', '20mg', 'Tablets', 'Supplements', 'Supports recovery from diarrhoea', 15],
+    ['med-vitc', 'Vitamin C', '1000mg', 'Tablets', 'Supplements', 'Immune support', 18],
+    ['med-folic', 'Folic acid', '5mg', 'Tablets', 'Supplements', 'Important in pregnancy', 12],
+    ['med-iron', 'Iron + folic acid', 'tablets', 'Tablets', 'Supplements', 'For anaemia', 14],
+    ['med-alu', 'Artemether + Lumefantrine', '20/120mg', 'Tablets', 'Antimalarials', 'Complete the full course as directed', 45],
+    ['med-artesunate', 'Artesunate', 'injection', 'Injection', 'Antimalarials', 'Severe malaria — clinical use', 80],
+    ['med-meben', 'Mebendazole', '500mg', 'Tablets', 'Antiparasitics', 'For intestinal worms', 18],
+    ['med-omeprazole', 'Omeprazole', '20mg', 'Capsules', 'Acid & gut', 'For acid reflux and ulcers', 22],
+    ['med-ranitidine', 'Ranitidine', '150mg', 'Tablets', 'Acid & gut', 'Reduces stomach acid', 16],
+    ['med-loperamide', 'Loperamide', '2mg', 'Capsules', 'Gut', 'For diarrhoea — not for children under 12', 15],
+    ['med-salbutamol', 'Salbutamol', '100mcg', 'Inhaler', 'Respiratory', 'Reliever for asthma', 35],
+    ['med-prednisolone', 'Prednisolone', '5mg', 'Tablets', 'Steroids', 'Short courses only — follow prescription', 20],
+    ['med-amlodipine', 'Amlodipine', '5mg', 'Tablets', 'Cardiovascular', 'Blood pressure medication', 18],
+    ['med-losartan', 'Losartan', '50mg', 'Tablets', 'Cardiovascular', 'Blood pressure medication', 25],
+    ['med-metformin', 'Metformin', '500mg', 'Tablets', 'Diabetes', 'Blood sugar management', 15],
+    ['med-glibenclamide', 'Glibenclamide', '5mg', 'Tablets', 'Diabetes', 'Blood sugar management', 12],
+    ['med-insulin', 'Insulin (Mixtard)', 'vial', 'Injection', 'Diabetes', 'Keep refrigerated', 180],
+    ['med-cetirizine', 'Cetirizine', '10mg', 'Tablets', 'Allergy', 'For allergies and hay fever', 14],
+    ['med-dexamethasone', 'Dexamethasone', '0.5mg', 'Tablets', 'Steroids', 'Anti-inflammatory — prescription use', 18],
+    ['med-chloroquine', 'Chloroquine', '250mg', 'Tablets', 'Antimalarials', 'As directed by clinician', 30],
+  ];
+  for (const row of catalogue) insertMed.run(...row);
 }
 
 function sessionFor(user) {
@@ -1577,4 +1634,120 @@ export function listFacilityProfiles() {
       emergencyCapacity: row.emergency_capacity,
       updatedAt: row.updated_at,
     }));
+}
+
+/* ---------- Pharmacy catalogue & inventory ---------- */
+
+export function listMedications() {
+  return db
+    .prepare('SELECT * FROM medications ORDER BY category, name')
+    .all()
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      strength: row.strength,
+      form: row.form,
+      category: row.category,
+      description: row.description,
+      basePrice: row.base_price,
+    }));
+}
+
+function stockFromRow(row) {
+  return {
+    medicationId: row.medication_id,
+    name: row.name,
+    strength: row.strength,
+    form: row.form,
+    category: row.category,
+    quantity: row.quantity,
+    price: row.price ?? row.base_price,
+    updatedAt: row.updated_at,
+  };
+}
+
+const STOCK_SELECT = `
+  SELECT s.*, m.name, m.strength, m.form, m.category, m.base_price
+  FROM pharmacy_stock s JOIN medications m ON m.id = s.medication_id
+`;
+
+export function getPharmacyStock(user) {
+  requireVerifiedPharmacy(user);
+  return db
+    .prepare(`${STOCK_SELECT} WHERE s.pharmacy_id = ? ORDER BY m.category, m.name`)
+    .all(user.id)
+    .map(stockFromRow);
+}
+
+export function setPharmacyStock(user, items) {
+  requireVerifiedPharmacy(user);
+  if (!Array.isArray(items) || items.length > 500) throw new RequestError('Invalid stock list');
+  const seen = new Set();
+  const clean = items.map((item) => {
+    const medicationId = String(item?.medicationId ?? '');
+    if (!db.prepare('SELECT 1 FROM medications WHERE id = ?').get(medicationId)) {
+      throw new RequestError('Unknown medication in stock list');
+    }
+    if (seen.has(medicationId)) throw new RequestError('Duplicate medication in stock list');
+    seen.add(medicationId);
+    const quantity = Number(item?.quantity);
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > 1000000) {
+      throw new RequestError('Stock quantities must be whole numbers');
+    }
+    const price = item?.price === null || item?.price === undefined || item?.price === ''
+      ? null
+      : Number(item.price);
+    if (price !== null && (!Number.isFinite(price) || price < 0 || price > 1000000)) {
+      throw new RequestError('Prices must be positive numbers');
+    }
+    return { medicationId, quantity, price };
+  });
+  db.exec('BEGIN');
+  try {
+    const upsert = db.prepare(
+      `INSERT INTO pharmacy_stock (pharmacy_id, medication_id, quantity, price, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(pharmacy_id, medication_id) DO UPDATE SET
+         quantity = excluded.quantity, price = excluded.price, updated_at = excluded.updated_at`,
+    );
+    const now = nowIso();
+    for (const item of clean) upsert.run(user.id, item.medicationId, item.quantity, item.price, now);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return getPharmacyStock(user);
+}
+
+export function listVerifiedPharmacies() {
+  return db
+    .prepare(
+      `SELECT u.id, u.name, p.facility_name, p.city,
+              (SELECT COUNT(*) FROM pharmacy_stock s WHERE s.pharmacy_id = u.id AND s.quantity > 0) AS stock_count
+       FROM users u
+       LEFT JOIN provider_profiles p ON p.user_id = u.id
+       WHERE u.role = 'pharmacy' AND u.status = 'active'
+       ORDER BY u.name`,
+    )
+    .all()
+    .map((row) => ({
+      id: row.id,
+      name: row.facility_name ?? row.name,
+      city: row.city,
+      stockCount: row.stock_count,
+    }));
+}
+
+export function getPublicPharmacyStock(pharmacyId) {
+  const owner = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'pharmacy' AND status = 'active'").get(pharmacyId);
+  if (!owner) throw new RequestError('Pharmacy not found', 404);
+  const pharmacy = listVerifiedPharmacies().find((p) => p.id === pharmacyId);
+  return {
+    pharmacy,
+    items: db
+      .prepare(`${STOCK_SELECT} WHERE s.pharmacy_id = ? AND s.quantity > 0 ORDER BY m.category, m.name`)
+      .all(pharmacyId)
+      .map(stockFromRow),
+  };
 }

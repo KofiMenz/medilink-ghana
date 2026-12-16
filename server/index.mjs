@@ -27,6 +27,11 @@ import {
   upsertFacilityProfile,
   listConsents,
   setConsent,
+  listMedications,
+  getPharmacyStock,
+  setPharmacyStock,
+  listVerifiedPharmacies,
+  getPublicPharmacyStock,
   createLabOrder,
   createPharmacyOrder,
   createPrescription,
@@ -444,6 +449,36 @@ const server = createServer(async (req, res) => {
       const order = updatePharmacyOrder(user, decodeURIComponent(pharmMatch[1]), body);
       audit(user.id, 'pharmacy.order_status', `${order.id} -> ${order.status}`);
       send(res, 200, { order });
+      return;
+    }
+
+    /* Medication catalogue & pharmacy inventory */
+    if (method === 'GET' && path === '/api/medications') {
+      send(res, 200, { medications: listMedications() });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/pharmacy/stock') {
+      send(res, 200, { stock: getPharmacyStock(user) });
+      return;
+    }
+
+    if (method === 'PUT' && path === '/api/pharmacy/stock') {
+      const body = await readJson(req);
+      const stock = setPharmacyStock(user, body.items);
+      audit(user.id, 'pharmacy.stock_updated', `${stock.length} items`);
+      send(res, 200, { stock });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/pharmacies') {
+      send(res, 200, { pharmacies: listVerifiedPharmacies() });
+      return;
+    }
+
+    const pharmStockMatch = path.match(/^\/api\/pharmacies\/([^/]+)\/stock$/);
+    if (method === 'GET' && pharmStockMatch) {
+      send(res, 200, getPublicPharmacyStock(decodeURIComponent(pharmStockMatch[1])));
       return;
     }
 

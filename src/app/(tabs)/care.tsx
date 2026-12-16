@@ -7,7 +7,7 @@ import { Screen } from '@/components/screen';
 import { Avatar, Button, Card, EmptyState, IconBadge, Row, SearchField, Segmented, Tag } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import { doctors, hospitals, labTests, pharmacies } from '@/data/care';
-import { fetchFacilities, type FacilityListing } from '@/lib/api';
+import { fetchFacilities, fetchVerifiedPharmacies, type FacilityListing, type VerifiedPharmacy } from '@/lib/api';
 
 type CareTab = 'hospitals' | 'doctors' | 'pharmacies' | 'labs';
 
@@ -27,10 +27,14 @@ export default function CareScreen() {
   const tab = resolveTab(params.tab);
   const [query, setQuery] = useState('');
   const [liveFacilities, setLiveFacilities] = useState<FacilityListing[]>([]);
+  const [livePharmacies, setLivePharmacies] = useState<VerifiedPharmacy[]>([]);
 
   useEffect(() => {
     fetchFacilities()
       .then((result) => setLiveFacilities(result.facilities))
+      .catch(() => {});
+    fetchVerifiedPharmacies()
+      .then((result) => setLivePharmacies(result.pharmacies))
       .catch(() => {});
   }, []);
 
@@ -45,6 +49,14 @@ export default function CareScreen() {
           .includes(q),
       ),
     [liveFacilities, q],
+  );
+
+  const filteredLivePharmacies = useMemo(
+    () =>
+      livePharmacies.filter((pharmacy) =>
+        [pharmacy.name, pharmacy.city ?? ''].join(' ').toLowerCase().includes(q),
+      ),
+    [livePharmacies, q],
   );
 
   const filteredHospitals = useMemo(
@@ -276,9 +288,44 @@ export default function CareScreen() {
 
       {tab === 'pharmacies' ? (
         <View style={{ gap: 11 }}>
+          {filteredLivePharmacies.length > 0 ? (
+            <View style={{ gap: 9 }}>
+              <View style={styles.listHead}>
+                <Text style={styles.listTitle}>Verified pharmacies</Text>
+                <Text style={styles.listHint}>Live stock on MediLink</Text>
+              </View>
+              {filteredLivePharmacies.map((pharmacy) => (
+                <Card
+                  key={pharmacy.id}
+                  style={{ gap: 8 }}
+                  onPress={() => router.push(`/live-pharmacy/${pharmacy.id}` as never)}>
+                  <Row gap={11}>
+                    <IconBadge name="storefront" color={colors.primary} background={colors.primarySoft} size={44} />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.cardTitle} numberOfLines={1}>
+                        {pharmacy.name}
+                      </Text>
+                      <Text style={styles.cardMeta} numberOfLines={1}>
+                        Verified pharmacy{pharmacy.city ? ` • ${pharmacy.city}` : ''}
+                      </Text>
+                      <Row gap={6} style={{ marginTop: 3 }}>
+                        <Tag
+                          label={pharmacy.stockCount > 0 ? `${pharmacy.stockCount} items in stock` : 'No stock listed'}
+                          background={pharmacy.stockCount > 0 ? colors.primarySoft : colors.surfaceMuted}
+                          color={pharmacy.stockCount > 0 ? colors.primary : colors.inkSoft}
+                          icon="medical-outline"
+                        />
+                      </Row>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={colors.inkFaint} />
+                  </Row>
+                </Card>
+              ))}
+            </View>
+          ) : null}
           <View style={styles.listHead}>
             <Text style={styles.listTitle}>{filteredPharmacies.length} pharmacies</Text>
-            <Text style={styles.listHint}>Delivery & NHIS shown</Text>
+            <Text style={styles.listHint}>Directory listing</Text>
           </View>
           {filteredPharmacies.length === 0 ? (
             <EmptyState icon="storefront-outline" title="No matches" body="Try a different area or service." />

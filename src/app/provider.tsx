@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Screen } from '@/components/screen';
 import { ScreenHeader } from '@/components/screen-header';
@@ -11,19 +11,24 @@ import {
   fetchFacilityMe,
   fetchLabOrders,
   fetchLabTests,
+  fetchMedications,
   fetchPharmacyOrders,
+  fetchPharmacyStock,
   fetchPrescriptions,
   fetchProviderMe,
   saveFacilityProfile,
+  savePharmacyStock,
   saveProviderProfile,
   updateLabOrderStatusRemote,
   updatePharmacyOrderRemote,
   type FacilityProfile,
   type LabOrder,
+  type Medication,
   type PharmacyOrder,
   type Prescription,
   type ProviderMe,
   type ProviderProfile,
+  type StockItem,
 } from '@/lib/api';
 import { useApp } from '@/store/app-store';
 
@@ -120,11 +125,32 @@ export default function ProviderScreen() {
   const [facilitySaving, setFacilitySaving] = useState(false);
   const [facilitySaved, setFacilitySaved] = useState(false);
 
+  const [medications, setMedications] = useState<Medication[]>([]);
+  const [stock, setStock] = useState<StockItem[]>([]);
+  const [stockDrafts, setStockDrafts] = useState<Record<string, { qty: string; price: string }>>({});
+  const [stockQuery, setStockQuery] = useState('');
+  const [stockSavingId, setStockSavingId] = useState<string | null>(null);
+  const [stockSavedId, setStockSavedId] = useState<string | null>(null);
+
   useEffect(() => {
     if (!me || me.status !== 'active') return;
     if (me.role === 'pharmacy') {
       fetchPharmacyOrders()
         .then((result) => setPharmacyOrders(result.orders))
+        .catch(() => {});
+      Promise.all([fetchMedications(), fetchPharmacyStock()])
+        .then(([medResult, stockResult]) => {
+          setMedications(medResult.medications);
+          setStock(stockResult.stock);
+          const drafts: Record<string, { qty: string; price: string }> = {};
+          for (const item of stockResult.stock) {
+            drafts[item.medicationId] = {
+              qty: String(item.quantity),
+              price: item.price === null ? '' : String(item.price),
+            };
+          }
+          setStockDrafts(drafts);
+        })
         .catch(() => {});
     }
     if (me.role === 'laboratory' || me.role === 'hospital') {
@@ -193,6 +219,35 @@ export default function ProviderScreen() {
       workspaceFail(err);
     } finally {
       setOrderBusy(null);
+    }
+  };
+
+  const saveStockItem = async (medicationId: string) => {
+    if (stockSavingId) return;
+    const draft = stockDrafts[medicationId];
+    if (!draft) return;
+    const quantity = draft.qty.trim() === '' ? 0 : Number(draft.qty);
+    const price = draft.price.trim() === '' ? null : Number(draft.price);
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      setWorkspaceError('Quantity must be a whole number');
+      return;
+    }
+    if (price !== null && (!Number.isFinite(price) || price < 0)) {
+      setWorkspaceError('Price must be a positive number');
+      return;
+    }
+    setStockSavingId(medicationId);
+    setWorkspaceError('');
+    setStockSavedId(null);
+    try {
+      const result = await savePharmacyStock([{ medicationId, quantity, price }]);
+      setStock(result.stock);
+      setStockSavedId(medicationId);
+      setTimeout(() => setStockSavedId((current) => (current === medicationId ? null : current)), 2500);
+    } catch (err) {
+      workspaceFail(err);
+    } finally {
+      setStockSavingId(null);
     }
   };
 
@@ -439,6 +494,101 @@ export default function ProviderScreen() {
         </Card>
       ) : null}
 
+      {role === 'pharmacy' && status === 'active' ? (
+        <Card style={{ gap: 10 }}>
+          <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={styles.sectionLabel}>Stock &amp; inventory</Text>
+            <Tag
+              label={`${stock.filter((item) => item.quantity > 0).length} items in stock`}
+              background={colors.primarySoft}
+              color={colors.primary}
+            />
+          </Row>
+          <Text style={styles.hint}>
+            Set quantities and prices for the shared medicine catalogue. Patients see items with stock
+            when browsing verified pharmacies.
+          </Text>
+          <TextInput
+            value={stockQuery}
+            onChangeText={setStockQuery}
+            placeholder="Search medicines…"
+            placeholderTextColor={colors.inkFaint}
+            style={styles.input}
+          />
+          {medications.length === 0 ? (
+            <Text style={styles.emptyText}>Loading catalogue…</Text>
+          ) : (
+            medications
+              .filter((med) =>
+                [med.name, med.strength ?? '', med.form ?? '', med.category]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(stockQuery.trim().toLowerCase()),
+              )
+              .map((med) => {
+                const item = stock.find((entry) => entry.medicationId === med.id);
+                const draft = stockDrafts[med.id] ?? {
+                  qty: item ? String(item.quantity) : '0',
+                  price: item?.price != null ? String(item.price) : med.basePrice != null ? String(med.basePrice) : '',
+                };
+                const saving = stockSavingId === med.id;
+                return (
+                  <View key={med.id} style={styles.stockRow}>
+                    <View style={{ flex: 1, gap: 1 }}>
+                      <Text style={styles.stockName} numberOfLines={1}>
+                        {med.name}
+                        {med.strength ? ` ${med.strength}` : ''}
+                      </Text>
+                      <Text style={styles.orderMeta} numberOfLines={1}>
+                        {[med.form, med.category].filter(Boolean).join(' • ')}
+                        {item && item.quantity <= 0 ? ' • out of stock' : ''}
+                      </Text>
+                    </View>
+                    <TextInput
+                      value={draft.qty}
+                      onChangeText={(text) =>
+                        setStockDrafts((current) => ({
+                          ...current,
+                          [med.id]: { ...draft, qty: text.replace(/[^0-9]/g, '') },
+                        }))
+                      }
+                      placeholder="Qty"
+                      keyboardType="number-pad"
+                      style={[styles.stockInput, { width: 58 }]}
+                    />
+                    <TextInput
+                      value={draft.price}
+                      onChangeText={(text) =>
+                        setStockDrafts((current) => ({
+                          ...current,
+                          [med.id]: { ...draft, price: text.replace(/[^0-9.]/g, '') },
+                        }))
+                      }
+                      placeholder="GHS"
+                      keyboardType="decimal-pad"
+                      style={[styles.stockInput, { width: 74 }]}
+                    />
+                    <Pressable
+                      onPress={() => saveStockItem(med.id)}
+                      disabled={saving || stockSavingId !== null}
+                      style={({ pressed }) => [
+                        styles.stockSave,
+                        (saving || stockSavingId !== null) && { opacity: 0.5 },
+                        pressed && { opacity: 0.8 },
+                      ]}>
+                      {stockSavedId === med.id ? (
+                        <Ionicons name="checkmark" size={15} color={colors.primary} />
+                      ) : (
+                        <Ionicons name="save-outline" size={15} color={colors.primary} />
+                      )}
+                    </Pressable>
+                  </View>
+                );
+              })
+          )}
+        </Card>
+      ) : null}
+
       {role === 'hospital' && status === 'active' ? (
         <Card style={{ gap: 12 }}>
           <Text style={styles.sectionLabel}>Facility management</Text>
@@ -665,5 +815,32 @@ const styles = StyleSheet.create({
     height: 40,
     fontSize: 13,
     color: colors.ink,
+  },
+  stockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 7,
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
+  },
+  stockName: { fontSize: 12.5, fontWeight: '700', color: colors.ink },
+  stockInput: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.sm,
+    paddingHorizontal: 8,
+    height: 34,
+    fontSize: 12,
+    color: colors.ink,
+  },
+  stockSave: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
