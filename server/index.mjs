@@ -55,6 +55,7 @@ import {
   userForToken,
   createPaymentRecord,
   getPaymentByReference,
+  adminStats,
   listAllPayments,
   listPaymentsForUser,
   updatePaymentStatus,
@@ -498,6 +499,12 @@ const server = createServer(async (req, res) => {
         updatePaymentStatus(reference, result.status);
       }
       send(res, 200, { payment: getPaymentByReference(reference) });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/admin/stats') {
+      requireAdmin(user);
+      send(res, 200, { stats: adminStats() });
       return;
     }
 

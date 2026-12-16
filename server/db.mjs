@@ -1371,6 +1371,25 @@ export function listPaymentsForUser(userId) {
     .map(paymentFromRow);
 }
 
+export function adminStats() {
+  const one = (sql) => db.prepare(sql).get().n;
+  return {
+    users: one('SELECT COUNT(*) AS n FROM users'),
+    patients: one("SELECT COUNT(*) AS n FROM users WHERE role = 'patient'"),
+    providersPending: one("SELECT COUNT(*) AS n FROM users WHERE role != 'patient' AND role != 'admin' AND status = 'pending'"),
+    providersActive: one("SELECT COUNT(*) AS n FROM users WHERE role != 'patient' AND role != 'admin' AND status = 'active'"),
+    providersSuspended: one("SELECT COUNT(*) AS n FROM users WHERE role != 'patient' AND role != 'admin' AND status = 'suspended'"),
+    appointments: one('SELECT COUNT(*) AS n FROM appointments'),
+    labOrders: one('SELECT COUNT(*) AS n FROM lab_orders'),
+    pharmacyOrders: one('SELECT COUNT(*) AS n FROM pharmacy_orders'),
+    prescriptions: one('SELECT COUNT(*) AS n FROM prescriptions'),
+    payments: one('SELECT COUNT(*) AS n FROM payments'),
+    paymentsSucceeded: one("SELECT COUNT(*) AS n FROM payments WHERE status = 'success'"),
+    revenueGhs: db.prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'success'").get().total,
+    auditEntries: one('SELECT COUNT(*) AS n FROM audit_log'),
+  };
+}
+
 export function listAllPayments(limit = 300) {
   return db
     .prepare('SELECT * FROM payments ORDER BY created_at DESC LIMIT ?')
