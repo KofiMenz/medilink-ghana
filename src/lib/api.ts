@@ -7,6 +7,7 @@ import type {
   Appointment,
   BookInput,
   FamilyMember,
+  HealthReading,
   PermissionKey,
   Permissions,
   Reminder,
@@ -535,4 +536,22 @@ export function fetchPublicPharmacyStock(
   pharmacyId: string,
 ): Promise<{ pharmacy: VerifiedPharmacy | null; items: StockItem[] }> {
   return authed(`/pharmacies/${encodeURIComponent(pharmacyId)}/stock`);
+}
+
+/* ---------- Health readings ---------- */
+
+export function createReadingRemote(input: {
+  memberId: string;
+  type: string;
+  value: number;
+  value2?: number;
+  note?: string;
+  measuredAt?: string;
+}): Promise<{ reading: HealthReading; data: AppData }> {
+  return authed('/readings', 'POST', input);
+}
+
+export async function deleteReadingRemote(id: string): Promise<AppData> {
+  const result = await authed<{ data: AppData }>(`/readings/${encodeURIComponent(id)}`, 'DELETE');
+  return result.data;
 }

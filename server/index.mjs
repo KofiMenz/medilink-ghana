@@ -10,6 +10,7 @@ import {
   RequestError,
   USER_ROLES,
   addMember,
+  addReading,
   addReminder,
   audit,
   bookAppointment,
@@ -59,6 +60,7 @@ import {
   upsertProviderProfile,
   userForToken,
   createPaymentRecord,
+  deleteReading,
   getPaymentByReference,
   adminStats,
   listAllPayments,
@@ -290,6 +292,20 @@ const server = createServer(async (req, res) => {
     const takenMatch = path.match(/^\/api\/reminders\/([^/]+)\/taken$/);
     if (method === 'POST' && takenMatch) {
       send(res, 200, { data: markTaken(circleId, decodeURIComponent(takenMatch[1])) });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/readings') {
+      const body = await readJson(req);
+      const result = addReading(circleId, body);
+      audit(user.id, 'reading.added', `${result.reading.type} for ${result.reading.memberId}`);
+      send(res, 201, result);
+      return;
+    }
+
+    const readingMatch = path.match(/^\/api\/readings\/([^/]+)$/);
+    if (method === 'DELETE' && readingMatch) {
+      send(res, 200, { data: deleteReading(circleId, decodeURIComponent(readingMatch[1])) });
       return;
     }
 

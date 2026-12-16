@@ -1,19 +1,31 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Screen } from '@/components/screen';
 import { ScreenHeader } from '@/components/screen-header';
 import { Avatar, Button, Card, Chip, IconBadge, InlineNote, Row, SectionTitle, Tag } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import { immunisations, labResults, myHealth, visits, vitals } from '@/data/health';
-import { useApp } from '@/store/app-store';
+import { timeAgo } from '@/lib/date';
+import { memberById, useApp, type HealthReading } from '@/store/app-store';
 
-type RecordTab = 'Overview' | 'Visits' | 'Lab results' | 'Vaccines';
+type RecordTab = 'Overview' | 'Vitals' | 'Visits' | 'Lab results' | 'Vaccines';
 
-const recordTabs: RecordTab[] = ['Overview', 'Visits', 'Lab results', 'Vaccines'];
+const recordTabs: RecordTab[] = ['Overview', 'Vitals', 'Visits', 'Lab results', 'Vaccines'];
+
+const readingMeta: Record<HealthReading['type'], { label: string; icon: keyof typeof Ionicons.glyphMap; unit: string }> = {
+  bp: { label: 'Blood pressure', icon: 'heart', unit: 'mmHg' },
+  weight: { label: 'Weight', icon: 'barbell', unit: 'kg' },
+  glucose: { label: 'Blood glucose', icon: 'water', unit: 'mmol/L' },
+  temperature: { label: 'Temperature', icon: 'thermometer', unit: '°C' },
+  heart_rate: { label: 'Heart rate', icon: 'pulse', unit: 'bpm' },
+  spo2: { label: 'Oxygen saturation', icon: 'fitness', unit: '%' },
+};
+
+const readingTypes = Object.keys(readingMeta) as HealthReading['type'][];
 
 const vitalTone = {
   green: { color: colors.primary, bg: colors.primarySoft },
@@ -23,9 +35,52 @@ const vitalTone = {
 } as const;
 
 export default function RecordsScreen() {
-  const { data } = useApp();
+  const { data, addReading, deleteReading } = useApp();
   const [tab, setTab] = useState<RecordTab>('Overview');
   const [notice, setNotice] = useState('');
+
+  const [readingMember, setReadingMember] = useState(data.members[0]?.id ?? 'self');
+  const [readingType, setReadingType] = useState<HealthReading['type']>('bp');
+  const [readingValue, setReadingValue] = useState('');
+  const [readingValue2, setReadingValue2] = useState('');
+  const [readingNote, setReadingNote] = useState('');
+  const [readingError, setReadingError] = useState('');
+
+  const sortedReadings = useMemo(
+    () => [...data.readings].sort((a, b) => b.measuredAt.localeCompare(a.measuredAt)),
+    [data.readings],
+  );
+
+  const submitReading = () => {
+    const value = Number(readingValue);
+    if (!Number.isFinite(value) || value <= 0) {
+      setReadingError('Enter a valid reading');
+      return;
+    }
+    let value2: number | undefined;
+    if (readingType === 'bp') {
+      value2 = Number(readingValue2);
+      if (!Number.isFinite(value2) || value2 <= 0) {
+        setReadingError('Enter the diastolic (bottom) number too');
+        return;
+      }
+      if (value2 >= value) {
+        setReadingError('Diastolic must be lower than systolic');
+        return;
+      }
+    }
+    setReadingError('');
+    addReading({
+      memberId: readingMember,
+      type: readingType,
+      value,
+      ...(value2 === undefined ? {} : { value2 }),
+      ...(readingNote.trim() ? { note: readingNote.trim() } : {}),
+    });
+    setReadingValue('');
+    setReadingValue2('');
+    setReadingNote('');
+  };
 
   const authorised = data.members.filter((member) => member.permissions.updates);
 
@@ -171,6 +226,125 @@ export default function RecordsScreen() {
                 onPress={() => router.push('/family')}
               />
             </Card>
+          </View>
+        </View>
+      ) : null}
+
+      {tab === 'Vitals' ? (
+        <View style={{ gap: 16 }}>
+          <View style={{ gap: 9 }}>
+            <SectionTitle title="Log a reading" subtitle="Blood pressure, weight, glucose and more" />
+            <Card style={{ gap: 12 }}>
+              <View style={{ gap: 5 }}>
+                <Text style={styles.fieldLabel}>Family member</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
+                  {data.members.map((member) => (
+                    <Chip
+                      key={member.id}
+                      label={member.isSelf ? 'You' : member.name.split(' ')[0]}
+                      active={readingMember === member.id}
+                      onPress={() => setReadingMember(member.id)}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+              <View style={{ gap: 5 }}>
+                <Text style={styles.fieldLabel}>Measurement</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
+                  {readingTypes.map((type) => (
+                    <Chip
+                      key={type}
+                      label={readingMeta[type].label}
+                      active={readingType === type}
+                      onPress={() => {
+                        setReadingType(type);
+                        setReadingValue('');
+                        setReadingValue2('');
+                        setReadingError('');
+                      }}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+              <View style={styles.readingInputs}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLabel}>
+                    {readingType === 'bp' ? 'Systolic (top)' : readingMeta[readingType].label}
+                  </Text>
+                  <TextInput
+                    value={readingValue}
+                    onChangeText={setReadingValue}
+                    placeholder={readingMeta[readingType].unit}
+                    placeholderTextColor={colors.inkFaint}
+                    keyboardType="decimal-pad"
+                    style={styles.readingInput}
+                  />
+                </View>
+                {readingType === 'bp' ? (
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.fieldLabel}>Diastolic (bottom)</Text>
+                    <TextInput
+                      value={readingValue2}
+                      onChangeText={setReadingValue2}
+                      placeholder="mmHg"
+                      placeholderTextColor={colors.inkFaint}
+                      keyboardType="decimal-pad"
+                      style={styles.readingInput}
+                    />
+                  </View>
+                ) : null}
+              </View>
+              <TextInput
+                value={readingNote}
+                onChangeText={setReadingNote}
+                placeholder="Note (optional) — e.g. before medication, after exercise"
+                placeholderTextColor={colors.inkFaint}
+                style={styles.readingInput}
+              />
+              {readingError ? <Text style={styles.readingError}>{readingError}</Text> : null}
+              <Button label="Save reading" icon="add-circle-outline" size="sm" onPress={submitReading} />
+            </Card>
+          </View>
+
+          <View style={{ gap: 9 }}>
+            <SectionTitle title="Readings log" subtitle={`${sortedReadings.length} recorded`} />
+            {sortedReadings.length === 0 ? (
+              <Card>
+                <Text style={styles.emptyText}>No readings yet — log your first one above.</Text>
+              </Card>
+            ) : (
+              sortedReadings.slice(0, 40).map((reading) => {
+                const member = memberById(data, reading.memberId);
+                const meta = readingMeta[reading.type];
+                const valueText =
+                  reading.type === 'bp' && reading.value2 !== undefined
+                    ? `${reading.value}/${reading.value2}`
+                    : `${reading.value}`;
+                return (
+                  <Card key={reading.id} style={styles.readingRow}>
+                    <IconBadge name={meta.icon} color={colors.primary} background={colors.primarySoft} size={38} iconSize={17} />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Row gap={6}>
+                        <Text style={styles.readingTitle}>{meta.label}</Text>
+                        {member?.isSelf ? <Tag label="You" background={colors.goldSoft} color="#8A6317" /> : null}
+                      </Row>
+                      <Text style={styles.readingMeta}>
+                        {member?.name ?? 'Family member'} • {timeAgo(reading.measuredAt)}
+                      </Text>
+                      {reading.note ? <Text style={styles.readingNote}>{reading.note}</Text> : null}
+                    </View>
+                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                      <Text style={styles.readingValue}>
+                        {valueText} <Text style={styles.readingUnit}>{reading.unit || meta.unit}</Text>
+                      </Text>
+                      <Pressable onPress={() => deleteReading(reading.id)} hitSlop={8}>
+                        <Ionicons name="trash-outline" size={15} color={colors.inkFaint} />
+                      </Pressable>
+                    </View>
+                  </Card>
+                );
+              })
+            )}
           </View>
         </View>
       ) : null}
@@ -353,4 +527,30 @@ const styles = StyleSheet.create({
   resultTest: { fontSize: 12.5, fontWeight: '800', color: colors.ink },
   resultDetail: { fontSize: 10.5, color: colors.inkSoft },
   resultDate: { fontSize: 9.5, color: colors.inkFaint },
+  fieldLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    color: colors.inkFaint,
+  },
+  readingInputs: { flexDirection: 'row', gap: 10 },
+  readingInput: {
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: 12,
+    height: 42,
+    fontSize: 13.5,
+    color: colors.ink,
+  },
+  readingError: { fontSize: 11.5, fontWeight: '600', color: colors.emergencyDark },
+  emptyText: { fontSize: 12, color: colors.inkSoft },
+  readingRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  readingTitle: { fontSize: 12.5, fontWeight: '800', color: colors.ink },
+  readingMeta: { fontSize: 10, color: colors.inkSoft },
+  readingNote: { fontSize: 10.5, color: colors.inkSoft, fontStyle: 'italic' },
+  readingValue: { fontSize: 14, fontWeight: '800', color: colors.primary },
+  readingUnit: { fontSize: 9.5, fontWeight: '600', color: colors.inkSoft },
 });

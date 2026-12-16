@@ -224,6 +224,20 @@ db.exec(`
     PRIMARY KEY (pharmacy_id, medication_id)
   );
 
+  CREATE TABLE IF NOT EXISTS health_readings (
+    circle_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    value REAL NOT NULL,
+    value2 REAL,
+    unit TEXT NOT NULL,
+    note TEXT,
+    measured_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (circle_id, id)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_appointments_circle ON appointments (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_reminders_circle ON reminders (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_activity_circle ON activity (circle_id, at);
@@ -475,6 +489,10 @@ export function getData(circleId) {
       .prepare('SELECT * FROM reminders WHERE circle_id = ? ORDER BY position')
       .all(circleId)
       .map(reminderFromRow),
+    readings: db
+      .prepare('SELECT * FROM health_readings WHERE circle_id = ? ORDER BY measured_at DESC, created_at DESC LIMIT 500')
+      .all(circleId)
+      .map(readingFromRow),
     activity: db
       .prepare('SELECT * FROM activity WHERE circle_id = ? ORDER BY at DESC')
       .all(circleId)
@@ -1750,4 +1768,79 @@ export function getPublicPharmacyStock(pharmacyId) {
       .all(pharmacyId)
       .map(stockFromRow),
   };
+}
+
+/* ---------- Health readings (vitals) ---------- */
+
+const READING_TYPES = {
+  bp: { label: 'Blood pressure', unit: 'mmHg', fields: 2 },
+  weight: { label: 'Weight', unit: 'kg', fields: 1 },
+  glucose: { label: 'Blood glucose', unit: 'mmol/L', fields: 1 },
+  temperature: { label: 'Temperature', unit: '°C', fields: 1 },
+  heart_rate: { label: 'Heart rate', unit: 'bpm', fields: 1 },
+  spo2: { label: 'Oxygen saturation', unit: '%', fields: 1 },
+};
+
+const READING_RANGES = {
+  bp: [[50, 300], [30, 200]],
+  weight: [[1, 500]],
+  glucose: [[1, 60]],
+  temperature: [[30, 45]],
+  heart_rate: [[20, 250]],
+  spo2: [[50, 100]],
+};
+
+function readingFromRow(row) {
+  return {
+    id: row.id,
+    memberId: row.member_id,
+    type: row.type,
+    value: row.value,
+    ...(row.value2 === null ? {} : { value2: row.value2 }),
+    unit: row.unit,
+    ...(row.note ? { note: row.note } : {}),
+    measuredAt: row.measured_at,
+    createdAt: row.created_at,
+  };
+}
+
+export function addReading(circleId, input) {
+  const member = getMember(circleId, String(input.memberId ?? 'self'));
+  const type = String(input.type ?? '');
+  const spec = READING_TYPES[type];
+  if (!spec) throw new RequestError(`Reading type must be one of: ${Object.keys(READING_TYPES).join(', ')}`);
+  const value = Number(input.value);
+  const [min, max] = READING_RANGES[type][0];
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new RequestError(`Value must be between ${min} and ${max} ${spec.unit}`);
+  }
+  let value2 = null;
+  if (spec.fields === 2) {
+    value2 = Number(input.value2);
+    const [min2, max2] = READING_RANGES[type][1];
+    if (!Number.isFinite(value2) || value2 < min2 || value2 > max2) {
+      throw new RequestError(`Second value must be between ${min2} and ${max2} ${spec.unit}`);
+    }
+    if (type === 'bp' && value2 >= value) throw new RequestError('Diastolic must be lower than systolic');
+  }
+  const measuredAt =
+    typeof input.measuredAt === 'string' && !Number.isNaN(Date.parse(input.measuredAt))
+      ? new Date(input.measuredAt).toISOString()
+      : nowIso();
+  const note = typeof input.note === 'string' ? input.note.trim().slice(0, 200) || null : null;
+  const id = makeId('rd');
+  db.prepare(
+    `INSERT INTO health_readings (circle_id, id, member_id, type, value, value2, unit, note, measured_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(circleId, id, member.id, type, value, value2, spec.unit, note, measuredAt, nowIso());
+  addActivity(circleId, `Logged ${spec.label.toLowerCase()} for ${member.name}`, member.id);
+  const reading = readingFromRow(db.prepare('SELECT * FROM health_readings WHERE circle_id = ? AND id = ?').get(circleId, id));
+  return { reading, data: getData(circleId) };
+}
+
+export function deleteReading(circleId, id) {
+  const row = db.prepare('SELECT * FROM health_readings WHERE circle_id = ? AND id = ?').get(circleId, id);
+  if (!row) throw new RequestError('Reading not found', 404);
+  db.prepare('DELETE FROM health_readings WHERE circle_id = ? AND id = ?').run(circleId, id);
+  return getData(circleId);
 }

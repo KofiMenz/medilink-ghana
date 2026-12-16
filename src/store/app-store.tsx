@@ -8,6 +8,8 @@ import {
   addReminderRemote,
   cancelAppointmentRemote,
   createAppointment,
+  createReadingRemote,
+  deleteReadingRemote,
   demoLogin,
   fetchBootstrap,
   joinCircleRemote,
@@ -79,12 +81,25 @@ export type Activity = {
   at: string;
 };
 
+export type HealthReading = {
+  id: string;
+  memberId: string;
+  type: 'bp' | 'weight' | 'glucose' | 'temperature' | 'heart_rate' | 'spo2';
+  value: number;
+  value2?: number;
+  unit: string;
+  note?: string;
+  measuredAt: string;
+  createdAt: string;
+};
+
 export type AppData = {
   version: number;
   circleCode: string;
   members: FamilyMember[];
   appointments: Appointment[];
   reminders: Reminder[];
+  readings: HealthReading[];
   activity: Activity[];
 };
 
@@ -276,6 +291,28 @@ function seed(): AppData {
         instruction: 'Daily supplement with breakfast.',
       },
     ],
+    readings: [
+      {
+        id: 'rd-seed-1',
+        memberId: 'ama',
+        type: 'bp',
+        value: 138,
+        value2: 86,
+        unit: 'mmHg',
+        note: 'Morning, before medication',
+        measuredAt: hoursAgo(30),
+        createdAt: hoursAgo(30),
+      },
+      {
+        id: 'rd-seed-2',
+        memberId: 'self',
+        type: 'weight',
+        value: 64.5,
+        unit: 'kg',
+        measuredAt: hoursAgo(50),
+        createdAt: hoursAgo(50),
+      },
+    ],
     activity: [
       {
         id: 'act1',
@@ -327,6 +364,14 @@ type AppContextValue = {
   book: (input: BookInput) => Appointment;
   cancelAppointment: (id: string) => void;
   addReminder: (input: { medicine: string; dose: string; patientId: string; times: string[]; instruction: string }) => void;
+  addReading: (input: {
+    memberId: string;
+    type: HealthReading['type'];
+    value: number;
+    value2?: number;
+    note?: string;
+  }) => void;
+  deleteReading: (id: string) => void;
   toggleReminder: (id: string) => void;
   markTaken: (id: string) => void;
   setPermission: (memberId: string, key: PermissionKey, value: boolean) => void;
@@ -361,7 +406,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         if (raw) {
           const parsed = JSON.parse(raw) as AppData;
-          if (parsed.version === VERSION) setData(parsed);
+          if (parsed.version === VERSION) setData({ ...parsed, readings: parsed.readings ?? [] });
         }
       })
       .catch(() => {})
@@ -602,6 +647,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [pushActivity, pushRemote],
   );
 
+  const addReading = useCallback(
+    (input: { memberId: string; type: HealthReading['type']; value: number; value2?: number; note?: string }) => {
+      const member = data.members.find((item) => item.id === input.memberId) ?? self;
+      const reading: HealthReading = {
+        id: `rd-${Date.now()}`,
+        memberId: member.id,
+        type: input.type,
+        value: input.value,
+        ...(input.value2 === undefined ? {} : { value2: input.value2 }),
+        unit: '',
+        ...(input.note ? { note: input.note } : {}),
+        measuredAt: ISO_NOW(),
+        createdAt: ISO_NOW(),
+      };
+      setData((current) => ({
+        ...current,
+        readings: [reading, ...current.readings],
+      }));
+      pushRemote(() => createReadingRemote(input).then((result) => result.data));
+    },
+    [data.members, pushRemote, self],
+  );
+
+  const deleteReading = useCallback(
+    (id: string) => {
+      setData((current) => ({ ...current, readings: current.readings.filter((item) => item.id !== id) }));
+      pushRemote(() => deleteReadingRemote(id));
+    },
+    [pushRemote],
+  );
+
   const setPermission = useCallback(
     (memberId: string, key: PermissionKey, value: boolean) => {
       setData((current) => ({
@@ -679,6 +755,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addReminder,
       toggleReminder,
       markTaken,
+      addReading,
+      deleteReading,
       setPermission,
       addMember,
       joinCircle,
@@ -700,6 +778,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addReminder,
       toggleReminder,
       markTaken,
+      addReading,
+      deleteReading,
       setPermission,
       addMember,
       joinCircle,
