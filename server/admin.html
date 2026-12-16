@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MEDILINK Admin — MindsEYE Cr8tive</title>
+<style>
+  :root {
+    --green: #0B6E4F; --green-dark: #064332; --green-mid: #128A63;
+    --gold: #E7AF2F; --bg: #F5F7F3; --surface: #fff; --ink: #10231B;
+    --ink-soft: #5B6D63; --line: #E2EAE4; --red: #C2402F;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { background: var(--green-dark); color: #fff; padding: 14px 22px; display: flex; align-items: center; gap: 12px; }
+  header h1 { font-size: 17px; font-weight: 800; letter-spacing: -0.3px; }
+  header .sub { font-size: 11px; color: rgba(255,255,255,0.6); }
+  header .spacer { flex: 1; }
+  button { font: inherit; cursor: pointer; border: none; border-radius: 8px; padding: 7px 14px; font-weight: 700; font-size: 12.5px; }
+  .btn-primary { background: var(--gold); color: var(--green-dark); }
+  .btn-ghost { background: rgba(255,255,255,0.14); color: #fff; }
+  .btn-sm { padding: 4px 10px; font-size: 11.5px; border-radius: 6px; }
+  .btn-green { background: var(--green); color: #fff; }
+  .btn-red { background: var(--red); color: #fff; }
+  main { max-width: 980px; margin: 0 auto; padding: 22px 18px 60px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 18px; }
+  .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--green-dark); }
+  .login-card { background: #fff; border-radius: 18px; padding: 30px; width: 340px; display: grid; gap: 12px; }
+  .login-card h2 { font-size: 19px; }
+  .login-card p { font-size: 12.5px; color: var(--ink-soft); }
+  input, select { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; width: 100%; }
+  label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .pill-active { background: #E7F3EC; color: var(--green); }
+  .pill-pending { background: #FBF1D6; color: #8A6317; }
+  .pill-suspended { background: #FBE9E6; color: var(--red); }
+  .role-tag { font-size: 11px; font-weight: 700; color: var(--ink-soft); background: var(--bg); padding: 3px 9px; border-radius: 6px; }
+  .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+  .filters > div { min-width: 150px; }
+  .error { background: #FBE9E6; color: var(--red); border-radius: 8px; padding: 9px 12px; font-size: 12.5px; margin-bottom: 14px; }
+  .ok { background: #E7F3EC; color: var(--green); border-radius: 8px; padding: 9px 12px; font-size: 12.5px; margin-bottom: 14px; }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--ink-soft); }
+  .hidden { display: none; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+  .tabs button { background: transparent; color: var(--ink-soft); border-radius: 8px; padding: 8px 16px; }
+  .tabs button.on { background: var(--green); color: #fff; }
+</style>
+</head>
+<body>
+
+<div id="loginView" class="login-wrap">
+  <form class="login-card" id="loginForm">
+    <h2>MEDILINK Admin</h2>
+    <p>Administrator sign-in. Provider and patient accounts cannot access this console.</p>
+    <label>Phone number</label>
+    <input id="phone" type="tel" placeholder="024 000 0000" required />
+    <label>PIN</label>
+    <input id="pin" type="password" inputmode="numeric" placeholder="••••" required />
+    <button class="btn-primary" type="submit" style="height:44px">Sign in</button>
+    <div id="loginError" class="error hidden"></div>
+  </form>
+</div>
+
+<div id="appView" class="hidden">
+  <header>
+    <div>
+      <h1>MEDILINK Console</h1>
+      <div class="sub" id="whoami"></div>
+    </div>
+    <div class="spacer"></div>
+    <button class="btn-ghost btn-sm" id="refreshBtn">Refresh</button>
+    <button class="btn-ghost btn-sm" id="logoutBtn">Sign out</button>
+  </header>
+  <main>
+    <div id="flash"></div>
+    <div class="tabs">
+      <button data-tab="users" class="on">Users & verification</button>
+      <button data-tab="audit">Audit log</button>
+    </div>
+
+    <section id="tab-users">
+      <div class="card">
+        <div class="filters">
+          <div>
+            <label>Role</label>
+            <select id="fRole">
+              <option value="">All roles</option>
+              <option value="patient">Patient</option>
+              <option value="doctor">Doctor</option>
+              <option value="nurse">Nurse</option>
+              <option value="hospital">Hospital / Clinic</option>
+              <option value="pharmacy">Pharmacy</option>
+              <option value="laboratory">Laboratory</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+          <div>
+            <label>Status</label>
+            <select id="fStatus">
+              <option value="">All statuses</option>
+              <option value="pending">Pending</option>
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+            </select>
+          </div>
+          <button class="btn-primary" id="applyFilters">Apply</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;overflow:hidden">
+        <table>
+          <thead><tr><th>Name</th><th>Phone</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="userRows"><tr><td colspan="5" class="mono">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-audit" class="hidden">
+      <div class="card" style="padding:0;overflow:hidden">
+        <table>
+          <thead><tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead>
+          <tbody id="auditRows"><tr><td colspan="4" class="mono">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const API = location.origin + '/api';
+let token = sessionStorage.getItem('medilink.admin.token') || '';
+let me = null;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path, options = {}) {
+  const res = await fetch(API + path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(options.headers || {}) },
+  });
+  if (res.status === 401 || res.status === 403) {
+    if (res.status === 401) signOut();
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || 'Request failed (' + res.status + ')');
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || 'Request failed (' + res.status + ')');
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+function flash(kind, msg) {
+  $('flash').innerHTML = msg ? `<div class="${kind}">${esc(msg)}</div>` : '';
+}
+
+async function signIn(phone, pin) {
+  const session = await api('/auth/login', { method: 'POST', body: JSON.stringify({ phone, pin }) });
+  if (session.user.role !== 'admin') throw new Error('This account does not have administrator access.');
+  token = session.token;
+  me = session.user;
+  sessionStorage.setItem('medilink.admin.token', token);
+  enterApp();
+}
+
+function signOut() {
+  token = '';
+  me = null;
+  sessionStorage.removeItem('medilink.admin.token');
+  $('appView').classList.add('hidden');
+  $('loginView').classList.remove('hidden');
+}
+
+function enterApp() {
+  $('loginView').classList.add('hidden');
+  $('appView').classList.remove('hidden');
+  $('whoami').textContent = `${me.name} • ${me.phone}`;
+  loadUsers();
+}
+
+async function loadUsers() {
+  const role = $('fRole').value, status = $('fStatus').value;
+  const params = new URLSearchParams();
+  if (role) params.set('role', role);
+  if (status) params.set('status', status);
+  const data = await api('/admin/users?' + params.toString());
+  const rows = data.users.map((u) => `
+    <tr>
+      <td><strong>${esc(u.name)}</strong></td>
+      <td class="mono">${esc(u.phone)}</td>
+      <td><span class="role-tag">${esc(u.role)}</span></td>
+      <td><span class="pill pill-${esc(u.status)}">${esc(u.status)}</span></td>
+      <td>${userActions(u)}</td>
+    </tr>`).join('');
+  $('userRows').innerHTML = rows || '<tr><td colspan="5" class="mono">No users match.</td></tr>';
+}
+
+function userActions(u) {
+  if (u.role === 'admin' || u.id === me.id) return '<span class="mono">—</span>';
+  const btns = [];
+  if (u.status !== 'active') btns.push(`<button class="btn-sm btn-green" data-act="active" data-id="${esc(u.id)}">Verify / activate</button>`);
+  if (u.status === 'active') btns.push(`<button class="btn-sm btn-red" data-act="suspended" data-id="${esc(u.id)}">Suspend</button>`);
+  if (u.status === 'suspended') btns.push(`<button class="btn-sm btn-green" data-act="active" data-id="${esc(u.id)}">Restore</button>`);
+  return btns.join(' ');
+}
+
+async function loadAudit() {
+  const data = await api('/admin/audit?limit=300');
+  $('auditRows').innerHTML = data.entries.map((e) => `
+    <tr>
+      <td class="mono">${esc(e.at)}</td>
+      <td class="mono">${esc((e.userId || 'system').slice(0, 14))}</td>
+      <td><strong>${esc(e.action)}</strong></td>
+      <td class="mono">${esc(e.detail || '')}</td>
+    </tr>`).join('') || '<tr><td colspan="4" class="mono">No audit entries yet.</td></tr>';
+}
+
+$('loginForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const err = $('loginError');
+  err.classList.add('hidden');
+  try {
+    await signIn($('phone').value.trim(), $('pin').value.trim());
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+  }
+});
+
+$('logoutBtn').addEventListener('click', signOut);
+$('refreshBtn').addEventListener('click', () => {
+  document.querySelector('.tabs button.on').dataset.tab === 'audit' ? loadAudit() : loadUsers();
+});
+$('applyFilters').addEventListener('click', loadUsers);
+
+document.querySelectorAll('.tabs button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach((b) => b.classList.remove('on'));
+    btn.classList.add('on');
+    $('tab-users').classList.toggle('hidden', btn.dataset.tab !== 'users');
+    $('tab-audit').classList.toggle('hidden', btn.dataset.tab !== 'audit');
+    if (btn.dataset.tab === 'audit') loadAudit();
+  });
+});
+
+$('userRows').addEventListener('click', async (event) => {
+  const btn = event.target.closest('button[data-act]');
+  if (!btn) return;
+  try {
+    await api(`/admin/users/${encodeURIComponent(btn.dataset.id)}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status: btn.dataset.act }),
+    });
+    flash('ok', `User ${btn.dataset.act === 'active' ? 'verified / activated' : 'suspended'}.`);
+    loadUsers();
+  } catch (e) {
+    flash('error', e.message);
+  }
+});
+
+if (token) {
+  api('/me').then((data) => {
+    if (data.user.role !== 'admin') { signOut(); return; }
+    me = data.user;
+    enterApp();
+  }).catch(() => signOut());
+}
+</script>
+</body>
+</html>

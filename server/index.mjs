@@ -1,6 +1,9 @@
 import { Buffer } from 'node:buffer';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   RequestError,
@@ -45,6 +48,7 @@ import {
 const PORT = Number(process.env.PORT ?? 4000);
 const HOST = process.env.HOST ?? '0.0.0.0';
 const MAX_BODY = 256 * 1024;
+const ADMIN_HTML = join(dirname(fileURLToPath(import.meta.url)), 'admin.html');
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS',
@@ -111,6 +115,17 @@ const server = createServer(async (req, res) => {
 
     if (method === 'GET' && path === '/health') {
       send(res, 200, { ok: true, service: 'medilink-api', time: new Date().toISOString() });
+      return;
+    }
+
+    if (method === 'GET' && (path === '/admin' || path === '/admin/')) {
+      try {
+        const html = await readFile(ADMIN_HTML, 'utf8');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...corsHeaders });
+        res.end(html);
+      } catch {
+        send(res, 500, { error: 'Admin console unavailable' });
+      }
       return;
     }
 
