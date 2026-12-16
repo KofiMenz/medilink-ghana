@@ -4,6 +4,7 @@ import { networkInterfaces } from 'node:os';
 
 import {
   RequestError,
+  USER_ROLES,
   addMember,
   addReminder,
   audit,
@@ -11,13 +12,19 @@ import {
   cancelAppointment,
   db,
   getData,
+  getProviderProfile,
+  listAudit,
+  listUsers,
   login,
   logout,
   markTaken,
   register,
+  requireAdmin,
   resetDemo,
   setPermission,
+  setUserStatus,
   toggleReminder,
+  upsertProviderProfile,
   userForToken,
 } from './db.mjs';
 
@@ -26,7 +33,7 @@ const HOST = process.env.HOST ?? '0.0.0.0';
 const MAX_BODY = 256 * 1024;
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Max-Age': '86400',
 };
@@ -188,6 +195,51 @@ const server = createServer(async (req, res) => {
       const result = addMember(circleId, body);
       audit(user.id, 'member.added', result.member.name);
       send(res, 201, result);
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/provider/me') {
+      send(res, 200, {
+        role: user.role ?? 'patient',
+        status: user.status ?? 'active',
+        profile: getProviderProfile(user.id),
+      });
+      return;
+    }
+
+    if (method === 'PUT' && path === '/api/provider/me') {
+      if (!USER_ROLES.includes(user.role) || user.role === 'patient' || user.role === 'admin') {
+        throw new RequestError('Only healthcare provider accounts have provider profiles', 403);
+      }
+      const body = await readJson(req);
+      const profile = upsertProviderProfile(user.id, body);
+      audit(user.id, 'provider.profile_updated', user.role);
+      send(res, 200, { profile });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/admin/users') {
+      requireAdmin(user);
+      send(res, 200, {
+        users: listUsers({ role: url.searchParams.get('role') ?? undefined, status: url.searchParams.get('status') ?? undefined }),
+      });
+      return;
+    }
+
+    const statusMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
+    if (method === 'POST' && statusMatch) {
+      requireAdmin(user);
+      const body = await readJson(req);
+      const targetId = decodeURIComponent(statusMatch[1]);
+      const result = setUserStatus(targetId, body.status);
+      audit(user.id, 'admin.user_status', `${targetId} -> ${result.status}`);
+      send(res, 200, { data: result });
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/admin/audit') {
+      requireAdmin(user);
+      send(res, 200, { entries: listAudit(url.searchParams.get('limit')) });
       return;
     }
 

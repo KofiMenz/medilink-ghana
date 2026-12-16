@@ -73,6 +73,7 @@ export default function RootLayout() {
             <Stack.Screen name="appointments" />
             <Stack.Screen name="maternal" />
             <Stack.Screen name="partners" />
+            <Stack.Screen name="provider" />
           </Stack>
           </AuthGate>
         </LaunchGate>

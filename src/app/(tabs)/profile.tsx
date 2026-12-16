@@ -51,6 +51,13 @@ const healthItems: MenuItem[] = [
 
 const familyItems: MenuItem[] = [
   {
+    icon: 'medkit',
+    label: 'Provider dashboard',
+    sub: 'Verification, professional profile and partner tools',
+    href: '/provider',
+    tone: 'blue',
+  },
+  {
     icon: 'people',
     label: 'Family Health Circle',
     sub: 'Members, permissions and care activity',

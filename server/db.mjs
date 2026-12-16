@@ -103,6 +103,18 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_audit_log_at ON audit_log (at);
 
+  CREATE TABLE IF NOT EXISTS provider_profiles (
+    user_id TEXT PRIMARY KEY REFERENCES users(id),
+    facility_name TEXT,
+    specialization TEXT,
+    license_number TEXT,
+    phone TEXT,
+    city TEXT,
+    bio TEXT,
+    verified_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_appointments_circle ON appointments (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_reminders_circle ON reminders (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_activity_circle ON activity (circle_id, at);
@@ -178,6 +190,114 @@ export function audit(userId, action, detail = '') {
     action,
     String(detail).slice(0, 500),
   );
+}
+
+export function listAudit(limit = 200) {
+  return db
+    .prepare('SELECT * FROM audit_log ORDER BY at DESC LIMIT ?')
+    .all(Math.min(Math.max(Number(limit) || 200, 1), 1000))
+    .map((row) => ({ id: row.id, at: row.at, userId: row.user_id, action: row.action, detail: row.detail }));
+}
+
+export function listUsers({ role, status } = {}) {
+  const clauses = [];
+  const params = [];
+  if (role && USER_ROLES.includes(role)) {
+    clauses.push('role = ?');
+    params.push(role);
+  }
+  if (status && ['active', 'pending', 'suspended'].includes(status)) {
+    clauses.push('status = ?');
+    params.push(status);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  return db
+    .prepare(`SELECT id, name, phone, role, status FROM users ${where} ORDER BY rowid`)
+    .all(...params)
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      phone: row.phone,
+      role: row.role ?? 'patient',
+      status: row.status ?? 'active',
+    }));
+}
+
+export function setUserStatus(userId, status) {
+  if (!['active', 'pending', 'suspended'].includes(status)) {
+    throw new RequestError('Status must be active, pending or suspended');
+  }
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!user) throw new RequestError('User not found', 404);
+  db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, userId);
+  if (status === 'active') {
+    db.prepare(
+      'INSERT INTO provider_profiles (user_id, updated_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET verified_at = COALESCE(verified_at, excluded.updated_at), updated_at = excluded.updated_at',
+    ).run(userId, nowIso());
+  } else if (status === 'suspended') {
+    db.prepare('UPDATE provider_profiles SET verified_at = NULL WHERE user_id = ?').run(userId);
+  }
+  return { id: userId, status };
+}
+
+export function requireAdmin(user) {
+  if (!user || (user.role ?? 'patient') !== 'admin' || user.status === 'suspended') {
+    throw new RequestError('Administrator access required', 403);
+  }
+}
+
+export function getProviderProfile(userId) {
+  const row = db.prepare('SELECT * FROM provider_profiles WHERE user_id = ?').get(userId);
+  if (!row) return null;
+  return {
+    facilityName: row.facility_name,
+    specialization: row.specialization,
+    licenseNumber: row.license_number,
+    phone: row.phone,
+    city: row.city,
+    bio: row.bio,
+    verifiedAt: row.verified_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function upsertProviderProfile(userId, input) {
+  const field = (value, max = 160) => {
+    if (value === undefined || value === null) return null;
+    const trimmed = String(value).trim();
+    if (trimmed.length > max) throw new RequestError('Profile field is too long');
+    return trimmed || null;
+  };
+  const profile = {
+    facilityName: field(input.facilityName, 160),
+    specialization: field(input.specialization, 160),
+    licenseNumber: field(input.licenseNumber, 80),
+    phone: field(input.phone, 30),
+    city: field(input.city, 80),
+    bio: field(input.bio, 1000),
+  };
+  db.prepare(
+    `INSERT INTO provider_profiles (user_id, facility_name, specialization, license_number, phone, city, bio, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       facility_name = excluded.facility_name,
+       specialization = excluded.specialization,
+       license_number = excluded.license_number,
+       phone = excluded.phone,
+       city = excluded.city,
+       bio = excluded.bio,
+       updated_at = excluded.updated_at`,
+  ).run(
+    userId,
+    profile.facilityName,
+    profile.specialization,
+    profile.licenseNumber,
+    profile.phone,
+    profile.city,
+    profile.bio,
+    nowIso(),
+  );
+  return getProviderProfile(userId);
 }
 
 function memberFromRow(row) {
@@ -354,6 +474,28 @@ if (circleCount.count === 0) {
     'c1',
   );
   seedFamily('c1');
+}
+
+const adminPhone = normalizePhone(process.env.MEDILINK_ADMIN_PHONE ?? '');
+const adminPin = String(process.env.MEDILINK_ADMIN_PIN ?? '');
+const adminName = String(process.env.MEDILINK_ADMIN_NAME ?? 'MEDILINK Admin').trim() || 'MEDILINK Admin';
+if (adminPhone && /^\d{4,8}$/.test(adminPin)) {
+  const existingAdmin = db.prepare('SELECT id FROM users WHERE phone = ?').get(adminPhone);
+  if (!existingAdmin) {
+    const adminCircleId = makeId('c');
+    db.prepare('INSERT INTO circles (id, code) VALUES (?, ?)').run(adminCircleId, makeCode());
+    db.prepare('INSERT INTO users (id, name, phone, pin_hash, circle_id, role, status) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      makeId('u'),
+      adminName,
+      adminPhone,
+      hashPin(adminPin),
+      adminCircleId,
+      'admin',
+      'active',
+    );
+    audit(null, 'admin.bootstrap', `phone=${adminPhone}`);
+    console.log(`[medilink] admin account created for ${adminPhone}`);
+  }
 }
 
 function sessionFor(user) {

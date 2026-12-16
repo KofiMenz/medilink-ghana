@@ -232,3 +232,35 @@ export async function resetRemote(): Promise<AppData> {
   const result = await authed<{ data: AppData }>('/reset', 'POST');
   return result.data;
 }
+
+export type ProviderProfile = {
+  facilityName: string | null;
+  specialization: string | null;
+  licenseNumber: string | null;
+  phone: string | null;
+  city: string | null;
+  bio: string | null;
+  verifiedAt: string | null;
+  updatedAt: string | null;
+};
+
+export type ProviderMe = {
+  role: string;
+  status: string;
+  profile: ProviderProfile | null;
+};
+
+export function fetchProviderMe(): Promise<ProviderMe> {
+  return authed<ProviderMe>('/provider/me');
+}
+
+export function saveProviderProfile(input: {
+  facilityName?: string;
+  specialization?: string;
+  licenseNumber?: string;
+  phone?: string;
+  city?: string;
+  bio?: string;
+}): Promise<{ profile: ProviderProfile }> {
+  return authed<{ profile: ProviderProfile }>('/provider/me', 'PUT', input);
+}
