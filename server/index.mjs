@@ -18,6 +18,9 @@ import {
   getData,
   cancelLabOrder,
   cancelPrescription,
+  CONSENT_SCOPES,
+  listConsents,
+  setConsent,
   createLabOrder,
   createPharmacyOrder,
   createPrescription,
@@ -471,6 +474,20 @@ const server = createServer(async (req, res) => {
     if (method === 'GET' && path === '/api/admin/payments') {
       requireAdmin(user);
       send(res, 200, { payments: listAllPayments(url.searchParams.get('limit')) });
+      return;
+    }
+
+    /* Consents */
+    if (method === 'GET' && path === '/api/consents') {
+      send(res, 200, { consents: listConsents(user.id), scopes: CONSENT_SCOPES });
+      return;
+    }
+
+    if (method === 'PUT' && path === '/api/consents') {
+      const body = await readJson(req);
+      const result = setConsent(user.id, String(body.scope ?? ''), body.granted === true);
+      audit(user.id, 'consent.updated', `${result.scope} -> ${result.granted}`);
+      send(res, 200, { consent: result });
       return;
     }
 

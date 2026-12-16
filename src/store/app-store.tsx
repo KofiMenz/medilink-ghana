@@ -21,6 +21,7 @@ import {
   type AuthUser,
 } from '@/lib/api';
 import { isoIn, today } from '@/lib/date';
+import { cancelMedicationReminder, scheduleMedicationReminder } from '@/lib/notifications';
 
 export type PermissionKey = 'updates' | 'appointments' | 'medications';
 export type Permissions = Record<PermissionKey, boolean>;
@@ -533,21 +534,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return pushActivity(next, `Added a ${input.medicine} reminder for ${patient.name}`);
       });
       pushRemote(() => addReminderRemote(reminder).then((result) => result.data));
+      void scheduleMedicationReminder({
+        reminderId: reminder.id,
+        medicine: reminder.medicine,
+        dose: reminder.dose,
+        patientName: patient.name,
+        times: reminder.times,
+      });
     },
     [data.members, pushActivity, pushRemote, self],
   );
 
   const toggleReminder = useCallback(
     (id: string) => {
+      const reminder = data.reminders.find((item) => item.id === id);
       setData((current) => ({
         ...current,
-        reminders: current.reminders.map((reminder) =>
-          reminder.id === id ? { ...reminder, active: !reminder.active } : reminder,
+        reminders: current.reminders.map((item) =>
+          item.id === id ? { ...item, active: !item.active } : item,
         ),
       }));
       pushRemote(() => toggleReminderRemote(id));
+      if (reminder) {
+        if (reminder.active) {
+          void cancelMedicationReminder(id);
+        } else {
+          const patient = data.members.find((member) => member.id === reminder.patientId);
+          void scheduleMedicationReminder({
+            reminderId: reminder.id,
+            medicine: reminder.medicine,
+            dose: reminder.dose,
+            patientName: patient?.name,
+            times: reminder.times,
+          });
+        }
+      }
     },
-    [pushRemote],
+    [data.reminders, data.members, pushRemote],
   );
 
   const markTaken = useCallback(

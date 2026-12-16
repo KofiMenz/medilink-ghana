@@ -187,6 +187,14 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_payments_user ON payments (user_id, created_at);
 
+  CREATE TABLE IF NOT EXISTS consents (
+    user_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    granted INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, scope)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_appointments_circle ON appointments (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_reminders_circle ON reminders (circle_id, position);
   CREATE INDEX IF NOT EXISTS idx_activity_circle ON activity (circle_id, at);
@@ -1342,4 +1350,28 @@ export function listAllPayments(limit = 300) {
     .prepare('SELECT * FROM payments ORDER BY created_at DESC LIMIT ?')
     .all(Math.min(Math.max(Number(limit) || 300, 1), 1000))
     .map(paymentFromRow);
+}
+
+/* ---------- Consents (Act 843) ---------- */
+
+export const CONSENT_SCOPES = ['health_records_share', 'family_circle', 'service_messages'];
+
+export function listConsents(userId) {
+  const rows = db.prepare('SELECT scope, granted, updated_at FROM consents WHERE user_id = ?').all(userId);
+  const map = Object.fromEntries(rows.map((row) => [row.scope, { granted: row.granted === 1, updatedAt: row.updated_at }]));
+  return CONSENT_SCOPES.map((scope) => ({
+    scope,
+    granted: map[scope]?.granted ?? false,
+    updatedAt: map[scope]?.updatedAt ?? null,
+  }));
+}
+
+export function setConsent(userId, scope, granted) {
+  if (!CONSENT_SCOPES.includes(scope)) throw new RequestError('Unknown consent scope');
+  if (typeof granted !== 'boolean') throw new RequestError('Consent value must be true or false');
+  db.prepare(
+    `INSERT INTO consents (user_id, scope, granted, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, scope) DO UPDATE SET granted = excluded.granted, updated_at = excluded.updated_at`,
+  ).run(userId, scope, granted ? 1 : 0, nowIso());
+  return { scope, granted };
 }

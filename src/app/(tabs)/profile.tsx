@@ -1,13 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { BrandMark } from '@/components/brand-mark';
 import { Screen } from '@/components/screen';
 import { Avatar, Button, Card, IconBadge, Row, Tag, type IconName } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import { myHealth } from '@/data/health';
+import { fetchConsents, setConsentRemote, type ConsentScope } from '@/lib/api';
 import { useApp } from '@/store/app-store';
 
 type MenuItem = {
@@ -55,6 +56,13 @@ const healthItems: MenuItem[] = [
     tone: 'gold',
   },
   {
+    icon: 'card',
+    label: 'Payments',
+    sub: 'Payment history and checkout',
+    href: '/payments',
+    tone: 'blue',
+  },
+  {
     icon: 'call',
     label: 'Emergency card',
     sub: 'Numbers, blood group and contacts',
@@ -91,6 +99,32 @@ export default function ProfileScreen() {
   const { self, data, resetDemo, backend, apiUrl, retryBackend, auth, signOut } = useApp();
   const [confirmReset, setConfirmReset] = useState(false);
   const [notice, setNotice] = useState('');
+  const [consents, setConsents] = useState<Record<ConsentScope, boolean> | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchConsents()
+      .then((result) => {
+        if (!active) return;
+        setConsents(
+          Object.fromEntries(result.consents.map((consent) => [consent.scope, consent.granted])) as Record<
+            ConsentScope,
+            boolean
+          >,
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleConsent = (scope: ConsentScope, granted: boolean) => {
+    setConsents((current) => (current ? { ...current, [scope]: granted } : current));
+    setConsentRemote(scope, granted).catch(() => {
+      setConsents((current) => (current ? { ...current, [scope]: !granted } : current));
+    });
+  };
 
   const upcoming = data.appointments.filter(
     (appointment) =>
@@ -250,6 +284,33 @@ export default function ProfileScreen() {
       </Pressable>
 
       <View style={{ gap: 8 }}>
+        <Text style={styles.groupLabel}>Privacy & consent</Text>
+        <Card style={{ gap: 4 }}>
+          {(
+            [
+              ['health_records_share', 'Share my health records with verified providers I book'],
+              ['family_circle', 'Share circle updates with my Family Health Circle'],
+              ['service_messages', 'Service messages about appointments, results and refills'],
+            ] as [ConsentScope, string][]
+          ).map(([scope, label]) => (
+            <View key={scope} style={styles.consentRow}>
+              <Text style={styles.consentLabel}>{label}</Text>
+              <Switch
+                value={consents?.[scope] ?? false}
+                onValueChange={(value) => toggleConsent(scope, value)}
+                trackColor={{ false: colors.line, true: colors.primaryMid }}
+                thumbColor={colors.white}
+              />
+            </View>
+          ))}
+          <Text style={styles.consentNote}>
+            Consent choices are recorded against your account for compliance with the Data
+            Protection Act, 2012 (Act 843).
+          </Text>
+        </Card>
+      </View>
+
+      <View style={{ gap: 8 }}>
         <Text style={styles.groupLabel}>Demo & privacy</Text>
         <Card style={{ gap: 11 }}>
           <Row gap={8} style={{ alignItems: 'flex-start' }}>
@@ -384,6 +445,15 @@ const styles = StyleSheet.create({
   partnerTitle: { fontSize: 15.5, fontWeight: '800', color: colors.white },
   partnerBody: { fontSize: 11, color: 'rgba(255,255,255,0.72)', lineHeight: 16 },
   partnerLink: { fontSize: 11.5, fontWeight: '700', color: colors.gold, marginTop: 2 },
+  consentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 8,
+  },
+  consentLabel: { flex: 1, fontSize: 12.5, color: colors.ink, lineHeight: 17 },
+  consentNote: { fontSize: 10.5, color: colors.inkFaint, lineHeight: 15, marginTop: 6 },
   privacy: { flex: 1, fontSize: 11, color: colors.inkSoft, lineHeight: 16.5 },
   backendCard: { gap: 5, paddingVertical: 12 },
   statusDot: { width: 8, height: 8, borderRadius: 4 },

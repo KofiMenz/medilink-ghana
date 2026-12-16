@@ -386,3 +386,46 @@ export function updatePharmacyOrderRemote(
 ): Promise<{ order: PharmacyOrder }> {
   return authed(`/pharmacy/orders/${encodeURIComponent(id)}`, 'PATCH', input);
 }
+
+/* ---------- Consents & payments ---------- */
+
+export type ConsentScope = 'health_records_share' | 'family_circle' | 'service_messages';
+
+export type Consent = { scope: ConsentScope; granted: boolean; updatedAt: string | null };
+
+export function fetchConsents(): Promise<{ consents: Consent[]; scopes: ConsentScope[] }> {
+  return authed('/consents');
+}
+
+export function setConsentRemote(scope: ConsentScope, granted: boolean): Promise<{ consent: Consent }> {
+  return authed('/consents', 'PUT', { scope, granted });
+}
+
+export type Payment = {
+  id: string;
+  userId?: string;
+  provider: string;
+  reference: string;
+  amount: number;
+  currency: string;
+  kind: string;
+  status: string;
+  createdAt: string;
+};
+
+export function fetchPayments(): Promise<{ payments: Payment[] }> {
+  return authed('/payments');
+}
+
+export function initializePayment(input: {
+  amount: number;
+  kind: string;
+  description?: string;
+  callbackUrl?: string;
+}): Promise<{ payment: Payment; authorizationUrl: string }> {
+  return authed('/payments/initialize', 'POST', input);
+}
+
+export function verifyPaymentRemote(reference: string): Promise<{ payment: Payment }> {
+  return authed(`/payments/${encodeURIComponent(reference)}/verify`);
+}
