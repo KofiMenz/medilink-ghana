@@ -429,3 +429,11 @@ export function initializePayment(input: {
 export function verifyPaymentRemote(reference: string): Promise<{ payment: Payment }> {
   return authed(`/payments/${encodeURIComponent(reference)}/verify`);
 }
+
+export function exportAccountData(): Promise<{ data: unknown }> {
+  return authed('/account/export');
+}
+
+export function deleteAccountRemote(): Promise<{ deleted: boolean }> {
+  return authed('/account', 'DELETE', { confirm: 'DELETE' });
+}

@@ -1375,3 +1375,69 @@ export function setConsent(userId, scope, granted) {
   ).run(userId, scope, granted ? 1 : 0, nowIso());
   return { scope, granted };
 }
+
+/* ---------- Account data rights (Act 843) ---------- */
+
+export function exportUserData(user) {
+  const circle = db.prepare('SELECT * FROM circles WHERE id = ?').get(user.circle_id);
+  const payments = listPaymentsForUser(user.id);
+  const consents = listConsents(user.id);
+  const profile = getProviderProfile(user.id);
+  const prescriptions = listPrescriptionsForPatient(user.id, user.phone);
+  const pharmacyOrders = listPharmacyOrdersForPatient(user.id);
+  const labOrders = listLabOrders(user.id);
+  return {
+    exportedAt: nowIso(),
+    account: {
+      id: user.id,
+      name: user.name,
+      phone: user.phone,
+      role: user.role ?? 'patient',
+      status: user.status ?? 'active',
+    },
+    circle: circle ? getData(user.circle_id) : null,
+    providerProfile: profile,
+    prescriptions,
+    pharmacyOrders,
+    labOrders,
+    payments,
+    consents,
+  };
+}
+
+export function deleteUserAccount(userId) {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!user) throw new RequestError('User not found', 404);
+  const circleId = user.circle_id;
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM consents WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM provider_profiles WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM payments WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM lab_orders WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM pharmacy_orders WHERE user_id = ?').run(userId);
+    db.prepare(
+      'UPDATE pharmacy_orders SET prescription_id = NULL WHERE prescription_id IN (SELECT id FROM prescriptions WHERE patient_user_id = ? OR prescriber_id = ?)',
+    ).run(userId, userId);
+    db.prepare('DELETE FROM prescriptions WHERE patient_user_id = ? OR prescriber_id = ?').run(userId, userId);
+    db.prepare('UPDATE pharmacy_orders SET pharmacy_id = NULL WHERE pharmacy_id = ?').run(userId);
+    db.prepare('UPDATE lab_orders SET lab_id = NULL WHERE lab_id = ?').run(userId);
+    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+
+    const remaining = db.prepare('SELECT COUNT(*) AS count FROM users WHERE circle_id = ?').get(circleId);
+    if (remaining.count === 0) {
+      db.prepare('DELETE FROM members WHERE circle_id = ?').run(circleId);
+      db.prepare('DELETE FROM appointments WHERE circle_id = ?').run(circleId);
+      db.prepare('DELETE FROM reminders WHERE circle_id = ?').run(circleId);
+      db.prepare('DELETE FROM activity WHERE circle_id = ?').run(circleId);
+      db.prepare('DELETE FROM circles WHERE id = ?').run(circleId);
+    }
+    audit(null, 'account.deleted', `user=${userId} role=${user.role ?? 'patient'}`);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}

@@ -19,6 +19,8 @@ import {
   cancelLabOrder,
   cancelPrescription,
   CONSENT_SCOPES,
+  deleteUserAccount,
+  exportUserData,
   listConsents,
   setConsent,
   createLabOrder,
@@ -66,7 +68,7 @@ const MAX_BODY = 256 * 1024;
 const ADMIN_HTML = join(dirname(fileURLToPath(import.meta.url)), 'admin.html');
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Max-Age': '86400',
 };
@@ -488,6 +490,23 @@ const server = createServer(async (req, res) => {
       const result = setConsent(user.id, String(body.scope ?? ''), body.granted === true);
       audit(user.id, 'consent.updated', `${result.scope} -> ${result.granted}`);
       send(res, 200, { consent: result });
+      return;
+    }
+
+    /* Account data rights */
+    if (method === 'GET' && path === '/api/account/export') {
+      audit(user.id, 'account.export');
+      send(res, 200, { data: exportUserData(user) });
+      return;
+    }
+
+    if (method === 'DELETE' && path === '/api/account') {
+      const body = await readJson(req).catch(() => ({}));
+      if (body.confirm !== 'DELETE') {
+        throw new RequestError("Send { confirm: 'DELETE' } to permanently delete your account", 400);
+      }
+      deleteUserAccount(user.id);
+      send(res, 200, { deleted: true });
       return;
     }
 

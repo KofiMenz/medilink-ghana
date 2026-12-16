@@ -8,7 +8,8 @@ import { Screen } from '@/components/screen';
 import { Avatar, Button, Card, IconBadge, Row, Tag, type IconName } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import { myHealth } from '@/data/health';
-import { fetchConsents, setConsentRemote, type ConsentScope } from '@/lib/api';
+import { deleteAccountRemote, fetchConsents, setConsentRemote, type ConsentScope } from '@/lib/api';
+import { exportAndShareData } from '@/lib/data-rights';
 import { useApp } from '@/store/app-store';
 
 type MenuItem = {
@@ -100,6 +101,8 @@ export default function ProfileScreen() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [notice, setNotice] = useState('');
   const [consents, setConsents] = useState<Record<ConsentScope, boolean> | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [dataBusy, setDataBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -118,6 +121,42 @@ export default function ProfileScreen() {
       active = false;
     };
   }, []);
+
+  const onExport = async () => {
+    if (dataBusy) return;
+    setDataBusy(true);
+    try {
+      await exportAndShareData();
+    } catch {
+      setNotice('Export failed — the API may be unreachable.');
+      setTimeout(() => setNotice(''), 3500);
+    } finally {
+      setDataBusy(false);
+    }
+  };
+
+  const onDeleteAccount = async () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      setNotice('Tap again to permanently delete your account and data.');
+      setTimeout(() => {
+        setConfirmDelete(false);
+        setNotice('');
+      }, 5000);
+      return;
+    }
+    if (dataBusy) return;
+    setDataBusy(true);
+    try {
+      await deleteAccountRemote();
+      await signOut();
+    } catch {
+      setNotice('Deletion failed — the API may be unreachable.');
+      setConfirmDelete(false);
+      setDataBusy(false);
+      setTimeout(() => setNotice(''), 3500);
+    }
+  };
 
   const toggleConsent = (scope: ConsentScope, granted: boolean) => {
     setConsents((current) => (current ? { ...current, [scope]: granted } : current));
@@ -307,6 +346,32 @@ export default function ProfileScreen() {
             Consent choices are recorded against your account for compliance with the Data
             Protection Act, 2012 (Act 843).
           </Text>
+        </Card>
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <Text style={styles.groupLabel}>Your data</Text>
+        <Card style={{ gap: 10 }}>
+          <Text style={styles.privacy}>
+            Under the Data Protection Act, 2012 (Act 843) you can export everything MEDILINK
+            holds about you, or delete your account permanently.
+          </Text>
+          <Button
+            label={dataBusy ? 'Working…' : 'Export my data (JSON)'}
+            icon="download-outline"
+            variant="soft"
+            size="sm"
+            disabled={dataBusy}
+            onPress={onExport}
+          />
+          <Button
+            label={confirmDelete ? 'Tap again to permanently delete' : 'Delete my account'}
+            icon="trash-outline"
+            variant={confirmDelete ? 'danger' : 'ghost'}
+            size="sm"
+            disabled={dataBusy}
+            onPress={onDeleteAccount}
+          />
         </Card>
       </View>
 
