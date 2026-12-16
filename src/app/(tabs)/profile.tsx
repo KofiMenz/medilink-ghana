@@ -1,14 +1,23 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import { BrandMark } from '@/components/brand-mark';
 import { Screen } from '@/components/screen';
-import { Avatar, Button, Card, IconBadge, Row, Tag, type IconName } from '@/components/ui';
+import { Avatar, Button, Card, Chip, IconBadge, Row, Tag, type IconName } from '@/components/ui';
 import { colors, radius } from '@/constants/theme';
 import { myHealth } from '@/data/health';
-import { deleteAccountRemote, fetchConsents, setConsentRemote, type ConsentScope } from '@/lib/api';
+import {
+  ApiError,
+  changePinRemote,
+  deleteAccountRemote,
+  fetchConsents,
+  fetchProfile,
+  saveProfile,
+  setConsentRemote,
+  type ConsentScope,
+} from '@/lib/api';
 import { exportAndShareData } from '@/lib/data-rights';
 import { useApp } from '@/store/app-store';
 
@@ -104,6 +113,28 @@ export default function ProfileScreen() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dataBusy, setDataBusy] = useState(false);
 
+  const [pf, setPf] = useState({
+    name: '',
+    dateOfBirth: '',
+    sex: '',
+    bloodGroup: '',
+    nhisNumber: '',
+    allergies: '',
+    heightCm: '',
+    weightKg: '',
+    emergencyName: '',
+    emergencyRelation: '',
+    emergencyPhone: '',
+  });
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [age, setAge] = useState<number | null>(null);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [pinForm, setPinForm] = useState({ current: '', next: '', confirm: '' });
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinMessage, setPinMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
   useEffect(() => {
     let active = true;
     fetchConsents()
@@ -117,10 +148,97 @@ export default function ProfileScreen() {
         );
       })
       .catch(() => {});
+    fetchProfile()
+      .then((result) => {
+        if (!active || !result.profile) return;
+        const p = result.profile;
+        setPf({
+          name: p.name ?? '',
+          dateOfBirth: p.dateOfBirth ?? '',
+          sex: p.sex ?? '',
+          bloodGroup: p.bloodGroup ?? '',
+          nhisNumber: p.nhisNumber ?? '',
+          allergies: (p.allergies ?? []).join(', '),
+          heightCm: p.heightCm != null ? String(p.heightCm) : '',
+          weightKg: p.weightKg != null ? String(p.weightKg) : '',
+          emergencyName: p.emergencyName ?? '',
+          emergencyRelation: p.emergencyRelation ?? '',
+          emergencyPhone: p.emergencyPhone ?? '',
+        });
+        setProfileLoaded(true);
+        setAge(
+          p.dateOfBirth
+            ? Math.floor((Date.now() - new Date(p.dateOfBirth).getTime()) / (365.25 * 24 * 3600 * 1000))
+            : null,
+        );
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
+
+  const onSaveProfile = async () => {
+    if (profileSaving) return;
+    setProfileSaving(true);
+    setProfileError('');
+    try {
+      await saveProfile({
+        name: pf.name || undefined,
+        dateOfBirth: pf.dateOfBirth || null,
+        sex: pf.sex || null,
+        bloodGroup: pf.bloodGroup || null,
+        nhisNumber: pf.nhisNumber || null,
+        allergies: pf.allergies
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean),
+        heightCm: pf.heightCm ? Number(pf.heightCm) : null,
+        weightKg: pf.weightKg ? Number(pf.weightKg) : null,
+        emergencyName: pf.emergencyName || null,
+        emergencyRelation: pf.emergencyRelation || null,
+        emergencyPhone: pf.emergencyPhone || null,
+      });
+      setProfileSaved(true);
+      setProfileError('');
+      setAge(
+        pf.dateOfBirth
+          ? Math.floor((Date.now() - new Date(pf.dateOfBirth).getTime()) / (365.25 * 24 * 3600 * 1000))
+          : null,
+      );
+      setTimeout(() => setProfileSaved(false), 3000);
+    } catch (error) {
+      setProfileError(error instanceof ApiError ? error.message : 'Could not save — try again.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const onChangePin = async () => {
+    if (pinBusy) return;
+    setPinMessage(null);
+    if (!/^\d{4,8}$/.test(pinForm.current) || !/^\d{4,8}$/.test(pinForm.next)) {
+      setPinMessage({ ok: false, text: 'PINs must be 4 to 8 digits.' });
+      return;
+    }
+    if (pinForm.next !== pinForm.confirm) {
+      setPinMessage({ ok: false, text: 'New PINs do not match.' });
+      return;
+    }
+    setPinBusy(true);
+    try {
+      await changePinRemote(pinForm.current, pinForm.next);
+      setPinForm({ current: '', next: '', confirm: '' });
+      setPinMessage({ ok: true, text: 'PIN changed. Other sessions were signed out.' });
+    } catch (error) {
+      setPinMessage({
+        ok: false,
+        text: error instanceof ApiError ? error.message : 'Could not change PIN.',
+      });
+    } finally {
+      setPinBusy(false);
+    }
+  };
 
   const onExport = async () => {
     if (dataBusy) return;
@@ -226,7 +344,8 @@ export default function ProfileScreen() {
           <View style={{ flex: 1, gap: 3 }}>
             <Text style={styles.name}>{self.name}</Text>
             <Text style={styles.profileMeta}>
-              {myHealth.age} years • {myHealth.sex} • {myHealth.bloodGroup} •{' '}
+              {age != null && age >= 0 && age < 130 ? `${age} years • ` : ''}
+              {pf.sex || myHealth.sex} • {pf.bloodGroup || myHealth.bloodGroup} •{' '}
               {auth.user?.role ?? 'patient'}
               {auth.user?.status === 'pending' ? ' (pending verification)' : ''}
             </Text>
@@ -321,6 +440,199 @@ export default function ProfileScreen() {
           </Row>
         </View>
       </Pressable>
+
+      <View style={{ gap: 8 }}>
+        <Text style={styles.groupLabel}>Personal details</Text>
+        <Card style={{ gap: 10 }}>
+          <Text style={styles.fieldLabel}>Full name</Text>
+          <TextInput
+            style={styles.input}
+            value={pf.name}
+            onChangeText={(text) => setPf((p) => ({ ...p, name: text }))}
+            placeholder="Your name"
+            placeholderTextColor={colors.inkFaint}
+            autoCapitalize="words"
+          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Date of birth</Text>
+              <TextInput
+                style={styles.input}
+                value={pf.dateOfBirth}
+                onChangeText={(text) => setPf((p) => ({ ...p, dateOfBirth: text }))}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={colors.inkFaint}
+                keyboardType="numbers-and-punctuation"
+                maxLength={10}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Sex</Text>
+              <View style={styles.chipRow}>
+                {['female', 'male', 'other'].map((value) => (
+                  <Chip
+                    key={value}
+                    label={value === 'other' ? 'Other' : value[0].toUpperCase() + value.slice(1)}
+                    active={pf.sex === value}
+                    onPress={() => setPf((p) => ({ ...p, sex: p.sex === value ? '' : value }))}
+                  />
+                ))}
+              </View>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Blood group</Text>
+              <View style={styles.chipRow}>
+                {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((value) => (
+                  <Chip
+                    key={value}
+                    label={value}
+                    active={pf.bloodGroup === value}
+                    onPress={() => setPf((p) => ({ ...p, bloodGroup: p.bloodGroup === value ? '' : value }))}
+                  />
+                ))}
+              </View>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>NHIS number</Text>
+              <TextInput
+                style={styles.input}
+                value={pf.nhisNumber}
+                onChangeText={(text) => setPf((p) => ({ ...p, nhisNumber: text }))}
+                placeholder="Optional"
+                placeholderTextColor={colors.inkFaint}
+                autoCapitalize="characters"
+                maxLength={20}
+              />
+            </View>
+          </View>
+          <Text style={styles.fieldLabel}>Allergies</Text>
+          <TextInput
+            style={styles.input}
+            value={pf.allergies}
+            onChangeText={(text) => setPf((p) => ({ ...p, allergies: text }))}
+            placeholder="Comma separated, e.g. penicillin, peanuts"
+            placeholderTextColor={colors.inkFaint}
+          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Height (cm)</Text>
+              <TextInput
+                style={styles.input}
+                value={pf.heightCm}
+                onChangeText={(text) => setPf((p) => ({ ...p, heightCm: text }))}
+                placeholder="e.g. 170"
+                placeholderTextColor={colors.inkFaint}
+                keyboardType="decimal-pad"
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Weight (kg)</Text>
+              <TextInput
+                style={styles.input}
+                value={pf.weightKg}
+                onChangeText={(text) => setPf((p) => ({ ...p, weightKg: text }))}
+                placeholder="e.g. 65"
+                placeholderTextColor={colors.inkFaint}
+                keyboardType="decimal-pad"
+              />
+            </View>
+          </View>
+          <Text style={styles.fieldLabel}>Emergency contact</Text>
+          <TextInput
+            style={styles.input}
+            value={pf.emergencyName}
+            onChangeText={(text) => setPf((p) => ({ ...p, emergencyName: text }))}
+            placeholder="Contact name"
+            placeholderTextColor={colors.inkFaint}
+            autoCapitalize="words"
+          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <TextInput
+                style={styles.input}
+                value={pf.emergencyRelation}
+                onChangeText={(text) => setPf((p) => ({ ...p, emergencyRelation: text }))}
+                placeholder="Relation, e.g. Spouse"
+                placeholderTextColor={colors.inkFaint}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <TextInput
+                style={styles.input}
+                value={pf.emergencyPhone}
+                onChangeText={(text) => setPf((p) => ({ ...p, emergencyPhone: text }))}
+                placeholder="Phone"
+                placeholderTextColor={colors.inkFaint}
+                keyboardType="phone-pad"
+              />
+            </View>
+          </View>
+          {profileError ? <Text style={styles.fieldError}>{profileError}</Text> : null}
+          <Button
+            label={profileSaving ? 'Saving…' : profileSaved ? 'Saved' : 'Save details'}
+            icon={profileSaved ? 'checkmark' : 'save-outline'}
+            variant="primary"
+            size="sm"
+            disabled={profileSaving || !profileLoaded}
+            onPress={() => void onSaveProfile()}
+          />
+        </Card>
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <Text style={styles.groupLabel}>Security</Text>
+        <Card style={{ gap: 10 }}>
+          <Text style={styles.fieldLabel}>Current PIN</Text>
+          <TextInput
+            style={styles.input}
+            value={pinForm.current}
+            onChangeText={(text) => setPinForm((p) => ({ ...p, current: text.replace(/\D/g, '').slice(0, 8) }))}
+            placeholder="••••"
+            placeholderTextColor={colors.inkFaint}
+            secureTextEntry
+            keyboardType="number-pad"
+          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>New PIN</Text>
+              <TextInput
+                style={styles.input}
+                value={pinForm.next}
+                onChangeText={(text) => setPinForm((p) => ({ ...p, next: text.replace(/\D/g, '').slice(0, 8) }))}
+                placeholder="4–8 digits"
+                placeholderTextColor={colors.inkFaint}
+                secureTextEntry
+                keyboardType="number-pad"
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>Confirm new PIN</Text>
+              <TextInput
+                style={styles.input}
+                value={pinForm.confirm}
+                onChangeText={(text) => setPinForm((p) => ({ ...p, confirm: text.replace(/\D/g, '').slice(0, 8) }))}
+                placeholder="Repeat PIN"
+                placeholderTextColor={colors.inkFaint}
+                secureTextEntry
+                keyboardType="number-pad"
+              />
+            </View>
+          </View>
+          {pinMessage ? (
+            <Text style={pinMessage.ok ? styles.pinOk : styles.fieldError}>{pinMessage.text}</Text>
+          ) : null}
+          <Button
+            label={pinBusy ? 'Changing…' : 'Change PIN'}
+            icon="lock-closed-outline"
+            variant="soft"
+            size="sm"
+            disabled={pinBusy || !pinForm.current || !pinForm.next}
+            onPress={() => void onChangePin()}
+          />
+        </Card>
+      </View>
 
       <View style={{ gap: 8 }}>
         <Text style={styles.groupLabel}>Privacy & consent</Text>
@@ -519,6 +831,20 @@ const styles = StyleSheet.create({
   },
   consentLabel: { flex: 1, fontSize: 12.5, color: colors.ink, lineHeight: 17 },
   consentNote: { fontSize: 10.5, color: colors.inkFaint, lineHeight: 15, marginTop: 6 },
+  fieldLabel: { fontSize: 11, fontWeight: '700', color: colors.inkSoft, marginBottom: 4 },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.sm,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    fontSize: 13,
+    color: colors.ink,
+    backgroundColor: colors.white,
+  },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, paddingVertical: 4 },
+  fieldError: { fontSize: 11, fontWeight: '600', color: colors.emergency },
+  pinOk: { fontSize: 11, fontWeight: '600', color: colors.primary },
   privacy: { flex: 1, fontSize: 11, color: colors.inkSoft, lineHeight: 16.5 },
   backendCard: { gap: 5, paddingVertical: 12 },
   statusDot: { width: 8, height: 8, borderRadius: 4 },

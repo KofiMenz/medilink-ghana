@@ -629,3 +629,44 @@ export function respondConsultationRemote(
 ): Promise<{ request: ConsultationRequest }> {
   return authed(`/consultations/${encodeURIComponent(id)}/respond`, 'POST', { action, ...reschedule });
 }
+
+/* ---------- Patient profile ---------- */
+
+export type PatientProfile = {
+  name: string;
+  dateOfBirth: string | null;
+  sex: string | null;
+  bloodGroup: string | null;
+  nhisNumber: string | null;
+  allergies: string[];
+  heightCm: number | null;
+  weightKg: number | null;
+  emergencyName: string | null;
+  emergencyRelation: string | null;
+  emergencyPhone: string | null;
+  updatedAt: string | null;
+};
+
+export function fetchProfile(): Promise<{ profile: PatientProfile | null }> {
+  return authed('/profile');
+}
+
+export function saveProfile(input: {
+  name?: string;
+  dateOfBirth?: string | null;
+  sex?: string | null;
+  bloodGroup?: string | null;
+  nhisNumber?: string | null;
+  allergies?: string[];
+  heightCm?: number | null;
+  weightKg?: number | null;
+  emergencyName?: string | null;
+  emergencyRelation?: string | null;
+  emergencyPhone?: string | null;
+}): Promise<{ profile: PatientProfile }> {
+  return authed('/profile', 'PUT', input);
+}
+
+export function changePinRemote(currentPin: string, newPin: string): Promise<void> {
+  return authed('/auth/change-pin', 'POST', { currentPin, newPin }).then(() => undefined);
+}

@@ -205,6 +205,21 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS patient_profiles (
+    user_id TEXT PRIMARY KEY REFERENCES users(id),
+    date_of_birth TEXT,
+    sex TEXT,
+    blood_group TEXT,
+    nhis_number TEXT,
+    allergies TEXT NOT NULL DEFAULT '[]',
+    height_cm REAL,
+    weight_kg REAL,
+    emergency_name TEXT,
+    emergency_relation TEXT,
+    emergency_phone TEXT,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS provider_schedules (
     user_id TEXT PRIMARY KEY REFERENCES users(id),
     schedule TEXT NOT NULL DEFAULT '[]',
@@ -1544,6 +1559,7 @@ export function exportUserData(user) {
     },
     circle: circle ? getData(user.circle_id) : null,
     providerProfile: profile,
+    patientProfile: getPatientProfile(user.id),
     prescriptions,
     pharmacyOrders,
     labOrders,
@@ -2137,4 +2153,127 @@ export function respondConsultationRequest(doctor, id, input) {
   }
   audit(doctor.id, `consultation.${action}`, request.id);
   return consultationFromRow(db.prepare('SELECT * FROM consultation_requests WHERE id = ?').get(request.id));
+}
+
+/* ---------- Patient profile ---------- */
+
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const SEXES = ['female', 'male', 'other'];
+
+function profileFromRow(row) {
+  if (!row) return null;
+  return {
+    name: row.user_name,
+    dateOfBirth: row.date_of_birth,
+    sex: row.sex,
+    bloodGroup: row.blood_group,
+    nhisNumber: row.nhis_number,
+    allergies: JSON.parse(row.allergies),
+    heightCm: row.height_cm,
+    weightKg: row.weight_kg,
+    emergencyName: row.emergency_name,
+    emergencyRelation: row.emergency_relation,
+    emergencyPhone: row.emergency_phone,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function getPatientProfile(userId) {
+  const row = db
+    .prepare('SELECT p.*, u.name AS user_name FROM patient_profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = ?')
+    .get(userId);
+  return profileFromRow(row);
+}
+
+function optText(value, max = 160) {
+  if (value === undefined || value === null) return null;
+  const trimmed = String(value).trim();
+  if (trimmed.length > max) throw new RequestError('Profile field is too long');
+  return trimmed || null;
+}
+
+function optNumber(value, min, max, label) {
+  if (value === undefined || value === null || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    throw new RequestError(`${label} must be between ${min} and ${max}`);
+  }
+  return num;
+}
+
+export function upsertPatientProfile(user, input) {
+  const dateOfBirth = optText(input.dateOfBirth, 10);
+  if (dateOfBirth && !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
+    throw new RequestError('Date of birth must use YYYY-MM-DD');
+  }
+  const sex = optText(input.sex, 10);
+  if (sex && !SEXES.includes(sex)) throw new RequestError(`Sex must be one of: ${SEXES.join(', ')}`);
+  const bloodGroup = optText(input.bloodGroup, 3);
+  if (bloodGroup && !BLOOD_GROUPS.includes(bloodGroup)) {
+    throw new RequestError(`Blood group must be one of: ${BLOOD_GROUPS.join(', ')}`);
+  }
+  const nhisNumber = optText(input.nhisNumber, 20);
+  if (nhisNumber && !/^[0-9A-Za-z-]{4,20}$/.test(nhisNumber)) {
+    throw new RequestError('Enter a valid NHIS number');
+  }
+  const allergies = Array.isArray(input.allergies)
+    ? input.allergies.map((a) => String(a ?? '').trim().slice(0, 80)).filter(Boolean).slice(0, 20)
+    : [];
+  const heightCm = optNumber(input.heightCm, 50, 250, 'Height');
+  const weightKg = optNumber(input.weightKg, 20, 400, 'Weight');
+  const emergencyPhone = optText(input.emergencyPhone, 30);
+  if (emergencyPhone && !/^\+?[0-9\s()-]{7,30}$/.test(emergencyPhone)) {
+    throw new RequestError('Enter a valid emergency contact phone');
+  }
+
+  const name = optText(input.name, 80);
+  if (name) {
+    db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, user.id);
+  }
+
+  db.prepare(
+    `INSERT INTO patient_profiles (user_id, date_of_birth, sex, blood_group, nhis_number, allergies,
+      height_cm, weight_kg, emergency_name, emergency_relation, emergency_phone, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       date_of_birth = excluded.date_of_birth,
+       sex = excluded.sex,
+       blood_group = excluded.blood_group,
+       nhis_number = excluded.nhis_number,
+       allergies = excluded.allergies,
+       height_cm = excluded.height_cm,
+       weight_kg = excluded.weight_kg,
+       emergency_name = excluded.emergency_name,
+       emergency_relation = excluded.emergency_relation,
+       emergency_phone = excluded.emergency_phone,
+       updated_at = excluded.updated_at`,
+  ).run(
+    user.id,
+    dateOfBirth,
+    sex,
+    bloodGroup,
+    nhisNumber,
+    JSON.stringify(allergies),
+    heightCm,
+    weightKg,
+    optText(input.emergencyName, 80),
+    optText(input.emergencyRelation, 40),
+    emergencyPhone,
+    nowIso(),
+  );
+  return getPatientProfile(user.id);
+}
+
+export function changeUserPin(userId, currentPin, newPin, keepToken) {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!user) throw new RequestError('User not found', 404);
+  if (!checkPin(String(currentPin ?? ''), user.pin_hash)) {
+    throw new RequestError('Current PIN is incorrect', 401);
+  }
+  const pin = String(newPin ?? '');
+  if (!/^\d{4,8}$/.test(pin)) throw new RequestError('New PIN must be 4 to 8 digits');
+  if (checkPin(pin, user.pin_hash)) throw new RequestError('New PIN must be different');
+  db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(hashPin(pin), userId);
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, keepToken);
+  audit(userId, 'auth.pin_changed');
 }

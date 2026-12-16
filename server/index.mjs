@@ -28,6 +28,9 @@ import {
   upsertFacilityProfile,
   listConsents,
   setConsent,
+  getPatientProfile,
+  upsertPatientProfile,
+  changeUserPin,
   getProviderSchedule,
   setProviderSchedule,
   getClinicianDetail,
@@ -618,6 +621,26 @@ const server = createServer(async (req, res) => {
     if (method === 'GET' && path === '/api/admin/payments') {
       requireAdmin(user);
       send(res, 200, { payments: listAllPayments(url.searchParams.get('limit')) });
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/auth/change-pin') {
+      const body = await readJson(req);
+      changeUserPin(user.id, body.currentPin, body.newPin, tokenFrom(req));
+      send(res, 204);
+      return;
+    }
+
+    if (method === 'GET' && path === '/api/profile') {
+      send(res, 200, { profile: getPatientProfile(user.id) });
+      return;
+    }
+
+    if (method === 'PUT' && path === '/api/profile') {
+      const body = await readJson(req);
+      const profile = upsertPatientProfile(user, body);
+      audit(user.id, 'profile.updated');
+      send(res, 200, { profile });
       return;
     }
 
