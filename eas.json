@@ -13,7 +13,7 @@
     "preview": {
       "distribution": "internal",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://liz-break-gateway-referred.trycloudflare.com" }
+      "env": { "EXPO_PUBLIC_API_URL": "http://192.168.1.121:4101" }
     },
     "production": {
       "autoIncrement": true,
